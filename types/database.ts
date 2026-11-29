@@ -55,3 +55,42 @@ export interface YgoCard {
     set_rarity_code: string;
   }[];
 }
+
+export type TipoPrestamo =
+  | 'carpeta_a_jugador'
+  | 'entre_jugadores'
+  | 'a_externo'
+  | 'externo_a_jugador';
+
+export type EstadoPrestamo =
+  | 'activo_sin_auditar'
+  | 'activo_auditado'
+  | 'devolucion_pendiente'
+  | 'devuelto'
+  | 'rechazado';
+
+export interface Prestamo {
+  id: string;
+  tipo: TipoPrestamo;
+  prestador_id: string | null;
+  receptor_id: string | null;
+  nombre_externo: string | null;
+  inventario_id: string | null;
+  base_id: string | null;
+  lote_id: string | null;
+  card_id: number | null;
+  card_nombre: string | null;
+  card_imagen_url: string | null;
+  rareza: string | null;
+  cantidad: number;
+  estado: EstadoPrestamo;
+  foto_url: string | null;
+  notas: string | null;
+  creado_por: string;
+  fecha_creacion: string;
+  fecha_devolucion: string | null;
+  // Relaciones
+  prestador?: { nombre: string } | null;
+  receptor?: { nombre: string } | null;
+  base?: { nombre: string } | null;
+}
