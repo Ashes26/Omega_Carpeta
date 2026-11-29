@@ -26,6 +26,9 @@ export default function AdminAuditoriaPage() {
   const [filtroFechaDesde, setFiltroFechaDesde] = useState('');
   const [filtroFechaHasta, setFiltroFechaHasta] = useState('');
 
+  // Estado para indicar si se está ejecutando la limpieza de fotos
+  const [limpiandoFotos, setLimpiandoFotos] = useState(false);
+
   const cargarDatos = useCallback(async () => {
     const [resPrestamos, resLogs] = await Promise.all([
       supabase
@@ -271,6 +274,53 @@ export default function AdminAuditoriaPage() {
     mostrarAviso('ok', `Exportados ${prestamos.length} préstamos.`);
   };
 
+  const handleLimpiarFotosViejas = async () => {
+    const dias = 30;
+    const confirmar = window.confirm(
+      `¿Eliminar las fotos de préstamos cerrados con más de ${dias} días? Los registros del historial se mantienen intactos.`
+    );
+    if (!confirmar) return;
+
+    setLimpiandoFotos(true);
+    try {
+      const {
+        data: { session },
+      } = await supabase.auth.getSession();
+
+      if (!session?.access_token) {
+        throw new Error('Sesión expirada. Vuelve a iniciar sesión.');
+      }
+
+      const res = await fetch('/api/admin/limpiar-fotos', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${session.access_token}`,
+        },
+        body: JSON.stringify({ dias }),
+      });
+
+      const json = await res.json();
+      if (!res.ok) {
+        throw new Error(json.error || 'No se pudieron limpiar las fotos.');
+      }
+
+      if (json.archivosEliminados === 0) {
+        mostrarAviso('ok', `No hay fotos de préstamos cerrados con más de ${dias} días.`);
+      } else {
+        mostrarAviso(
+          'ok',
+          `Se eliminaron ${json.archivosEliminados} foto(s) de ${json.prestamosActualizados} préstamo(s) cerrados.`
+        );
+        await cargarDatos();
+      }
+    } catch (err: unknown) {
+      mostrarAviso('err', err instanceof Error ? err.message : 'Error al limpiar fotos.');
+    } finally {
+      setLimpiandoFotos(false);
+    }
+  };
+
   const porVerificar = useMemo(
     () => prestamos.filter((p) => p.estado === 'activo_sin_auditar'),
     [prestamos]
@@ -344,6 +394,14 @@ export default function AdminAuditoriaPage() {
             className="text-xs bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 px-3 py-1.5 rounded-lg"
           >
             {tab === 'logs' ? 'Exportar Logs CSV' : 'Exportar CSV'}
+          </button>
+          <button
+            type="button"
+            disabled={limpiandoFotos}
+            onClick={handleLimpiarFotosViejas}
+            className="text-xs bg-zinc-800 hover:bg-red-950/70 hover:border-red-800 hover:text-red-300 border border-zinc-700 disabled:opacity-50 px-3 py-1.5 rounded-lg transition"
+          >
+            {limpiandoFotos ? 'Limpiando...' : 'Limpiar fotos (+30d)'}
           </button>
         </div>
       </div>
