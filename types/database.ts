@@ -1,0 +1,57 @@
+export type RolUsuario = 'jugador' | 'admin';
+export type TipoPropiedad = 'donada' | 'prestada_a_carpeta';
+export type TipoPropiedadBase = 'donada' | 'prestada_a_carpeta' | 'externa';
+
+export interface Perfil {
+  id: string;
+  nombre: string;
+  apodo: string | null;
+  rol: RolUsuario;
+  activo: boolean;
+  created_at: string;
+}
+
+export interface Base {
+  id: string;
+  nombre: string;
+  descripcion: string | null;
+  en_carpeta: boolean;
+  tipo_propiedad: TipoPropiedadBase;
+  dueno_id: string | null;
+  dueno_externo: string | null;
+  created_at: string;
+}
+
+export interface InventarioItem {
+  id: string;
+  card_id: number;
+  nombre: string;
+  imagen_url: string | null;
+  set_code_rareza: string;
+  stock_total: number;
+  stock_disponible: number;
+  tipo_propiedad: TipoPropiedad;
+  dueno_id: string | null;
+  base_id: string | null;
+  updated_at: string;
+  // Relaciones opcionales en consultas con join
+  dueno?: { nombre: string } | null;
+  base?: { nombre: string } | null;
+}
+
+export interface YgoCard {
+  id: number;
+  name: string;
+  type: string;
+  card_images: {
+    id: number;
+    image_url: string;
+    image_url_small: string;
+  }[];
+  card_sets?: {
+    set_name: string;
+    set_code: string;
+    set_rarity: string;
+    set_rarity_code: string;
+  }[];
+}
