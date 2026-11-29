@@ -9,6 +9,15 @@ import { YgoCardSearch } from '@/components/YgoCardSearch';
 import { RarezaSelector } from '@/components/RarezaSelector';
 import { subirEvidencia } from '@/lib/uploadEvidencia';
 
+interface CartaLista {
+  uid: string;
+  card_id: number;
+  card_nombre: string;
+  card_imagen_url: string | null;
+  rareza: string;
+  cantidad: number;
+}
+
 export default function NuevoPrestamoExternoPage() {
   const { user, loading } = useAuth();
   const router = useRouter();
@@ -21,9 +30,12 @@ export default function NuevoPrestamoExternoPage() {
   const [nombreExterno, setNombreExterno] = useState('');
   const [nombreBaseExterna, setNombreBaseExterna] = useState('');
 
+  // Carta en edición + lista acumulada
   const [carta, setCarta] = useState<YgoCard | null>(null);
   const [rareza, setRareza] = useState('Sin especificar');
   const [cantidad, setCantidad] = useState(1);
+  const [listaCartas, setListaCartas] = useState<CartaLista[]>([]);
+
   const [notas, setNotas] = useState('');
   const [fotoFile, setFotoFile] = useState<File | null>(null);
 
@@ -46,6 +58,42 @@ export default function NuevoPrestamoExternoPage() {
     }
   }, [loading, user, router]);
 
+  const agregarCartaALista = () => {
+    if (!carta) return;
+    setError(null);
+
+    const rarezaLimpia = rareza.trim() || 'Sin especificar';
+    setListaCartas((prev) => {
+      const idx = prev.findIndex(
+        (c) => c.card_id === carta.id && c.rareza === rarezaLimpia
+      );
+      if (idx >= 0) {
+        const copia = [...prev];
+        copia[idx] = { ...copia[idx], cantidad: copia[idx].cantidad + cantidad };
+        return copia;
+      }
+      return [
+        ...prev,
+        {
+          uid: crypto.randomUUID(),
+          card_id: carta.id,
+          card_nombre: carta.name,
+          card_imagen_url: carta.card_images[0]?.image_url_small ?? null,
+          rareza: rarezaLimpia,
+          cantidad,
+        },
+      ];
+    });
+
+    setCarta(null);
+    setRareza('Sin especificar');
+    setCantidad(1);
+  };
+
+  const quitarCartaDeLista = (uid: string) => {
+    setListaCartas((prev) => prev.filter((c) => c.uid !== uid));
+  };
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!user) return;
@@ -58,7 +106,14 @@ export default function NuevoPrestamoExternoPage() {
         fotoUrl = await subirEvidencia(fotoFile, user.id);
       }
 
-      let baseId: string | null = null;
+      const prestadorId = tipo === 'externo_a_jugador' ? null : user.id;
+      const receptorId =
+        tipo === 'entre_jugadores'
+          ? otroJugadorId
+          : tipo === 'externo_a_jugador'
+          ? user.id
+          : null;
+      const externoLimpio = tipo === 'entre_jugadores' ? null : nombreExterno.trim();
 
       if (esBaseExterna) {
         if (!nombreBaseExterna.trim()) {
@@ -81,34 +136,66 @@ export default function NuevoPrestamoExternoPage() {
           .single();
 
         if (errBase) throw errBase;
-        baseId = baseCreada.id;
-      } else if (!carta) {
-        throw new Error('Busca y selecciona una carta de YGOProDeck.');
+
+        const { error: errInsert } = await supabase.from('prestamos').insert({
+          tipo,
+          prestador_id: prestadorId,
+          receptor_id: receptorId,
+          nombre_externo: externoLimpio,
+          base_id: baseCreada.id,
+          card_id: null,
+          card_nombre: nombreBaseExterna.trim(),
+          card_imagen_url: null,
+          rareza: 'Base completa',
+          cantidad: 1,
+          estado: 'activo_sin_auditar',
+          foto_url: fotoUrl,
+          notas: notas.trim() || null,
+          creado_por: user.id,
+        });
+
+        if (errInsert) throw errInsert;
+        router.push('/mis-prestamos');
+        return;
       }
 
-      const payload = {
+      // Si hay una carta seleccionada sin pulsar "+ Añadir", la incluimos automáticamente
+      const cartasFinales: CartaLista[] = [...listaCartas];
+      if (carta) {
+        cartasFinales.push({
+          uid: crypto.randomUUID(),
+          card_id: carta.id,
+          card_nombre: carta.name,
+          card_imagen_url: carta.card_images[0]?.image_url_small ?? null,
+          rareza: rareza.trim() || 'Sin especificar',
+          cantidad,
+        });
+      }
+
+      if (cartasFinales.length === 0) {
+        throw new Error('Busca y añade al menos una carta de YGOProDeck.');
+      }
+
+      const loteId = cartasFinales.length > 1 ? crypto.randomUUID() : null;
+      const filas = cartasFinales.map((item) => ({
         tipo,
-        prestador_id: tipo === 'externo_a_jugador' ? null : user.id,
-        receptor_id:
-          tipo === 'entre_jugadores'
-            ? otroJugadorId
-            : tipo === 'externo_a_jugador'
-            ? user.id
-            : null,
-        nombre_externo: tipo === 'entre_jugadores' ? null : nombreExterno.trim(),
-        base_id: baseId,
-        card_id: carta?.id ?? null,
-        card_nombre: carta?.name ?? (esBaseExterna ? nombreBaseExterna.trim() : null),
-        card_imagen_url: carta?.card_images[0]?.image_url_small ?? null,
-        rareza: esBaseExterna ? 'Base completa' : rareza,
-        cantidad: esBaseExterna ? 1 : cantidad,
+        prestador_id: prestadorId,
+        receptor_id: receptorId,
+        nombre_externo: externoLimpio,
+        base_id: null,
+        lote_id: loteId,
+        card_id: item.card_id,
+        card_nombre: item.card_nombre,
+        card_imagen_url: item.card_imagen_url,
+        rareza: item.rareza,
+        cantidad: item.cantidad,
         estado: 'activo_sin_auditar',
         foto_url: fotoUrl,
         notas: notas.trim() || null,
         creado_por: user.id,
-      };
+      }));
 
-      const { error: errInsert } = await supabase.from('prestamos').insert(payload);
+      const { error: errInsert } = await supabase.from('prestamos').insert(filas);
       if (errInsert) throw errInsert;
 
       router.push('/mis-prestamos');
@@ -121,11 +208,13 @@ export default function NuevoPrestamoExternoPage() {
 
   if (loading || !user) return null;
 
+  const totalCartas = listaCartas.length + (carta ? 1 : 0);
+
   return (
     <main className="max-w-xl mx-auto p-4 pb-20">
       <h1 className="text-lg font-bold mb-1">Registrar préstamo externo</h1>
       <p className="text-xs text-zinc-400 mb-5">
-        Para cartas o bases entre compañeros del equipo o con jugadores externos
+        Para una o varias cartas entre compañeros del equipo o con jugadores externos
       </p>
 
       <form
@@ -188,6 +277,7 @@ export default function NuevoPrestamoExternoPage() {
             onChange={(e) => {
               setEsBaseExterna(e.target.checked);
               setCarta(null);
+              setListaCartas([]);
             }}
             className="rounded"
           />
@@ -209,33 +299,89 @@ export default function NuevoPrestamoExternoPage() {
         ) : (
           <div className="space-y-3">
             <div>
-              <label className="block text-xs text-zinc-400 mb-1">Carta</label>
+              <label className="block text-xs text-zinc-400 mb-1">Buscar y añadir cartas</label>
               <YgoCardSearch onSelect={(c) => setCarta(c)} />
             </div>
 
             {carta && (
               <div className="space-y-3 bg-zinc-800/40 p-3 rounded-xl border border-zinc-800">
-                <div className="flex items-center gap-3">
-                  <img
-                    src={carta.card_images[0]?.image_url_small}
-                    alt={carta.name}
-                    className="w-10 h-14 rounded object-cover"
-                  />
-                  <p className="text-sm font-semibold">{carta.name}</p>
+                <div className="flex items-center justify-between gap-3">
+                  <div className="flex items-center gap-3 min-w-0">
+                    <img
+                      src={carta.card_images[0]?.image_url_small}
+                      alt={carta.name}
+                      className="w-10 h-14 rounded object-cover shrink-0"
+                    />
+                    <p className="text-sm font-semibold truncate">{carta.name}</p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setCarta(null)}
+                    className="text-xs text-zinc-400 hover:text-zinc-200"
+                  >
+                    Quitar
+                  </button>
                 </div>
 
                 <RarezaSelector card={carta} value={rareza} onChange={setRareza} />
 
-                <div>
-                  <label className="block text-xs text-zinc-400 mb-1">Cantidad</label>
-                  <input
-                    type="number"
-                    min={1}
-                    value={cantidad}
-                    onChange={(e) => setCantidad(Number(e.target.value))}
-                    className="w-full rounded-lg bg-zinc-800 border border-zinc-700 px-3 py-2 text-sm"
-                  />
+                <div className="flex items-end gap-2">
+                  <div className="w-24">
+                    <label className="block text-xs text-zinc-400 mb-1">Cantidad</label>
+                    <input
+                      type="number"
+                      min={1}
+                      value={cantidad}
+                      onChange={(e) => setCantidad(Math.max(1, Number(e.target.value)))}
+                      className="w-full rounded-lg bg-zinc-800 border border-zinc-700 px-3 py-2 text-sm"
+                    />
+                  </div>
+                  <button
+                    type="button"
+                    onClick={agregarCartaALista}
+                    className="flex-1 bg-zinc-700 hover:bg-zinc-600 text-zinc-100 text-xs font-semibold py-2.5 px-3 rounded-lg transition"
+                  >
+                    + Añadir a la lista
+                  </button>
                 </div>
+              </div>
+            )}
+
+            {/* Lista de cartas acumuladas */}
+            {listaCartas.length > 0 && (
+              <div className="space-y-1.5 pt-1">
+                <p className="text-xs font-semibold text-indigo-300">
+                  Cartas en este préstamo ({listaCartas.length})
+                </p>
+                {listaCartas.map((item) => (
+                  <div
+                    key={item.uid}
+                    className="flex items-center justify-between gap-2 bg-zinc-800/60 border border-zinc-700/70 rounded-lg p-2"
+                  >
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      {item.card_imagen_url && (
+                        <img
+                          src={item.card_imagen_url}
+                          alt={item.card_nombre}
+                          className="w-7 h-10 object-cover rounded shrink-0"
+                        />
+                      )}
+                      <div className="min-w-0">
+                        <p className="text-xs font-medium truncate">
+                          {item.cantidad}x {item.card_nombre}
+                        </p>
+                        <p className="text-[10px] text-zinc-400 truncate">{item.rareza}</p>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => quitarCartaDeLista(item.uid)}
+                      className="text-xs text-red-400 hover:text-red-300 px-2 py-1 shrink-0"
+                    >
+                      Eliminar
+                    </button>
+                  </div>
+                ))}
               </div>
             )}
           </div>
@@ -274,7 +420,11 @@ export default function NuevoPrestamoExternoPage() {
           disabled={guardando}
           className="w-full bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-white text-sm font-medium py-2.5 rounded-lg"
         >
-          {guardando ? 'Guardando...' : 'Registrar préstamo'}
+          {guardando
+            ? 'Guardando...'
+            : !esBaseExterna && totalCartas > 1
+            ? `Registrar lote (${totalCartas} cartas)`
+            : 'Registrar préstamo'}
         </button>
       </form>
     </main>

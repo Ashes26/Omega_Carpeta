@@ -10,6 +10,17 @@ import { YgoCardSearch } from '@/components/YgoCardSearch';
 import { RarezaSelector } from '@/components/RarezaSelector';
 import { subirEvidencia } from '@/lib/uploadEvidencia';
 
+interface CartaLoteAdmin {
+  uid: string;
+  inventario_id: string | null;
+  base_id: string | null;
+  card_id: number;
+  card_nombre: string;
+  card_imagen_url: string | null;
+  rareza: string;
+  cantidad: number;
+}
+
 export default function AdminRegistrarPrestamoPage() {
   const { user, esAdmin, loading } = useAuth();
   const router = useRouter();
@@ -17,23 +28,31 @@ export default function AdminRegistrarPrestamoPage() {
   const [perfiles, setPerfiles] = useState<Perfil[]>([]);
   const [inventario, setInventario] = useState<InventarioItem[]>([]);
 
-  // Campos del formulario
+  // Campos generales del préstamo
   const [tipo, setTipo] = useState<TipoPrestamo>('carpeta_a_jugador');
   const [prestadorId, setPrestadorId] = useState('');
   const [receptorId, setReceptorId] = useState('');
   const [nombreExterno, setNombreExterno] = useState('');
 
-  // Selección desde inventario (solo para carpeta_a_jugador)
+  // Selección actual desde inventario (carpeta_a_jugador)
   const [filtroInv, setFiltroInv] = useState('');
   const [inventarioId, setInventarioId] = useState('');
 
-  // Selección libre con YGOProDeck (para entre_jugadores / externos)
+  // Selección actual libre (entre_jugadores / externos)
   const [cartaLibre, setCartaLibre] = useState<YgoCard | null>(null);
   const [rarezaLibre, setRarezaLibre] = useState('Sin especificar');
 
   const [cantidad, setCantidad] = useState(1);
-  const [fechaOriginal, setFechaOriginal] = useState('');
+  const [listaCartas, setListaCartas] = useState<CartaLoteAdmin[]>([]);
 
+  const [fechaOriginal, setFechaOriginal] = useState('');
+  const [notas, setNotas] = useState('Migrado desde Google Sheets');
+  const [fotoFile, setFotoFile] = useState<File | null>(null);
+
+  const [guardando, setGuardando] = useState(false);
+  const [aviso, setAviso] = useState<{ tipo: 'ok' | 'err'; texto: string } | null>(null);
+
+  // Inicializar fecha local en cliente (compatible con Cache Components de Next.js 16)
   useEffect(() => {
     const hoy = new Date();
     const yyyy = hoy.getFullYear();
@@ -41,11 +60,6 @@ export default function AdminRegistrarPrestamoPage() {
     const dd = String(hoy.getDate()).padStart(2, '0');
     setFechaOriginal(`${yyyy}-${mm}-${dd}`);
   }, []);
-  const [notas, setNotas] = useState('Migrado desde Google Sheets');
-  const [fotoFile, setFotoFile] = useState<File | null>(null);
-
-  const [guardando, setGuardando] = useState(false);
-  const [aviso, setAviso] = useState<{ tipo: 'ok' | 'err'; texto: string } | null>(null);
 
   const cargarDatos = useCallback(async () => {
     const [resPerfiles, resInv] = await Promise.all([
@@ -85,43 +99,38 @@ export default function AdminRegistrarPrestamoPage() {
     [inventario, inventarioId]
   );
 
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!user) return;
+  // Stock restante considerando lo que ya se agregó a la lista temporal
+  const stockRestanteSeleccionado = useMemo(() => {
+    if (!itemSeleccionado) return 0;
+    const yaEnLista = listaCartas
+      .filter((c) => c.inventario_id === itemSeleccionado.id)
+      .reduce((acc, c) => acc + c.cantidad, 0);
+    return Math.max(0, itemSeleccionado.stock_disponible - yaEnLista);
+  }, [itemSeleccionado, listaCartas]);
+
+  const agregarCartaCarpeta = () => {
+    if (!itemSeleccionado) return;
     setAviso(null);
-    setGuardando(true);
 
-    try {
-      let fotoUrl: string | null = null;
-      if (fotoFile) {
-        fotoUrl = await subirEvidencia(fotoFile, user.id);
+    if (cantidad > stockRestanteSeleccionado) {
+      setAviso({
+        tipo: 'err',
+        texto: `Solo quedan ${stockRestanteSeleccionado} copias disponibles para añadir de ${itemSeleccionado.nombre}.`,
+      });
+      return;
+    }
+
+    setListaCartas((prev) => {
+      const idx = prev.findIndex((c) => c.inventario_id === itemSeleccionado.id);
+      if (idx >= 0) {
+        const copia = [...prev];
+        copia[idx] = { ...copia[idx], cantidad: copia[idx].cantidad + cantidad };
+        return copia;
       }
-
-      // Usa mediodía local para evitar desfases de día por zona horaria
-      const fechaISO = fechaOriginal
-        ? new Date(`${fechaOriginal}T12:00:00`).toISOString()
-        : new Date().toISOString();
-
-      let payload: Record<string, unknown>;
-
-      if (tipo === 'carpeta_a_jugador') {
-        if (!itemSeleccionado) {
-          throw new Error('Selecciona una carta disponible de la carpeta.');
-        }
-        if (!receptorId) {
-          throw new Error('Selecciona el jugador que tiene la carta.');
-        }
-        if (cantidad > itemSeleccionado.stock_disponible) {
-          throw new Error(
-            `Solo hay ${itemSeleccionado.stock_disponible} copias disponibles en inventario.`
-          );
-        }
-
-        payload = {
-          tipo,
-          prestador_id: null,
-          receptor_id: receptorId,
-          nombre_externo: null,
+      return [
+        ...prev,
+        {
+          uid: crypto.randomUUID(),
           inventario_id: itemSeleccionado.id,
           base_id: itemSeleccionado.base_id,
           card_id: itemSeleccionado.card_id,
@@ -129,74 +138,185 @@ export default function AdminRegistrarPrestamoPage() {
           card_imagen_url: itemSeleccionado.imagen_url,
           rareza: itemSeleccionado.set_code_rareza,
           cantidad,
-          estado: 'activo_auditado',
-          foto_url: fotoUrl,
-          notas: notas.trim() || null,
-          creado_por: user.id,
-          fecha_creacion: fechaISO,
-        };
-      } else {
-        if (!cartaLibre) {
-          throw new Error('Busca y selecciona una carta de YGOProDeck.');
-        }
-        if (tipo === 'entre_jugadores' && (!prestadorId || !receptorId)) {
-          throw new Error('Selecciona tanto quien prestó como quien recibió.');
-        }
-        if (tipo === 'entre_jugadores' && prestadorId === receptorId) {
-          throw new Error('El prestador y el receptor no pueden ser la misma persona.');
-        }
-        if (tipo === 'a_externo' && (!prestadorId || !nombreExterno.trim())) {
-          throw new Error('Indica el jugador del equipo y el nombre del externo.');
-        }
-        if (tipo === 'externo_a_jugador' && (!receptorId || !nombreExterno.trim())) {
-          throw new Error('Indica el nombre del externo y el jugador del equipo.');
-        }
+        },
+      ];
+    });
 
-        payload = {
-          tipo,
-          prestador_id: tipo === 'externo_a_jugador' ? null : prestadorId,
-          receptor_id: tipo === 'a_externo' ? null : receptorId,
-          nombre_externo: tipo === 'entre_jugadores' ? null : nombreExterno.trim(),
+    setInventarioId('');
+    setCantidad(1);
+  };
+
+  const agregarCartaLibre = () => {
+    if (!cartaLibre) return;
+    setAviso(null);
+    const rarezaLimpia = rarezaLibre.trim() || 'Sin especificar';
+
+    setListaCartas((prev) => {
+      const idx = prev.findIndex(
+        (c) => c.card_id === cartaLibre.id && c.rareza === rarezaLimpia
+      );
+      if (idx >= 0) {
+        const copia = [...prev];
+        copia[idx] = { ...copia[idx], cantidad: copia[idx].cantidad + cantidad };
+        return copia;
+      }
+      return [
+        ...prev,
+        {
+          uid: crypto.randomUUID(),
           inventario_id: null,
           base_id: null,
           card_id: cartaLibre.id,
           card_nombre: cartaLibre.name,
           card_imagen_url: cartaLibre.card_images[0]?.image_url_small ?? null,
-          rareza: rarezaLibre,
+          rareza: rarezaLimpia,
           cantidad,
-          estado: 'activo_auditado',
-          foto_url: fotoUrl,
-          notas: notas.trim() || null,
-          creado_por: user.id,
-          fecha_creacion: fechaISO,
-        };
+        },
+      ];
+    });
+
+    setCartaLibre(null);
+    setRarezaLibre('Sin especificar');
+    setCantidad(1);
+  };
+
+  const quitarCarta = (uid: string) => {
+    setListaCartas((prev) => prev.filter((c) => c.uid !== uid));
+  };
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!user) return;
+    setAviso(null);
+    setGuardando(true);
+
+    try {
+      // Validar partes involucradas
+      if (tipo === 'carpeta_a_jugador' && !receptorId) {
+        throw new Error('Selecciona el jugador que tiene las cartas.');
+      }
+      if (tipo === 'entre_jugadores') {
+        if (!prestadorId || !receptorId) {
+          throw new Error('Selecciona tanto quien prestó como quien recibió.');
+        }
+        if (prestadorId === receptorId) {
+          throw new Error('El prestador y el receptor no pueden ser la misma persona.');
+        }
+      }
+      if (tipo === 'a_externo' && (!prestadorId || !nombreExterno.trim())) {
+        throw new Error('Indica el jugador del equipo y el nombre del externo.');
+      }
+      if (tipo === 'externo_a_jugador' && (!receptorId || !nombreExterno.trim())) {
+        throw new Error('Indica el nombre del externo y el jugador del equipo.');
       }
 
-      const { data: prestamoCreado, error: errInsert } = await supabase
+      // Incluir carta actualmente seleccionada si el admin olvidó pulsar "+ Añadir"
+      const cartasFinales: CartaLoteAdmin[] = [...listaCartas];
+      if (tipo === 'carpeta_a_jugador' && itemSeleccionado) {
+        if (cantidad > stockRestanteSeleccionado) {
+          throw new Error(
+            `Solo hay ${stockRestanteSeleccionado} copias disponibles de ${itemSeleccionado.nombre}.`
+          );
+        }
+        const idx = cartasFinales.findIndex((c) => c.inventario_id === itemSeleccionado.id);
+        if (idx >= 0) {
+          cartasFinales[idx] = {
+            ...cartasFinales[idx],
+            cantidad: cartasFinales[idx].cantidad + cantidad,
+          };
+        } else {
+          cartasFinales.push({
+            uid: crypto.randomUUID(),
+            inventario_id: itemSeleccionado.id,
+            base_id: itemSeleccionado.base_id,
+            card_id: itemSeleccionado.card_id,
+            card_nombre: itemSeleccionado.nombre,
+            card_imagen_url: itemSeleccionado.imagen_url,
+            rareza: itemSeleccionado.set_code_rareza,
+            cantidad,
+          });
+        }
+      } else if (tipo !== 'carpeta_a_jugador' && cartaLibre) {
+        cartasFinales.push({
+          uid: crypto.randomUUID(),
+          inventario_id: null,
+          base_id: null,
+          card_id: cartaLibre.id,
+          card_nombre: cartaLibre.name,
+          card_imagen_url: cartaLibre.card_images[0]?.image_url_small ?? null,
+          rareza: rarezaLibre.trim() || 'Sin especificar',
+          cantidad,
+        });
+      }
+
+      if (cartasFinales.length === 0) {
+        throw new Error('Añade al menos una carta para registrar el préstamo.');
+      }
+
+      let fotoUrl: string | null = null;
+      if (fotoFile) {
+        fotoUrl = await subirEvidencia(fotoFile, user.id);
+      }
+
+      const fechaISO = fechaOriginal
+        ? new Date(`${fechaOriginal}T12:00:00`).toISOString()
+        : new Date().toISOString();
+
+      const loteId = cartasFinales.length > 1 ? crypto.randomUUID() : null;
+
+      const filas = cartasFinales.map((c) => ({
+        tipo,
+        prestador_id:
+          tipo === 'carpeta_a_jugador' || tipo === 'externo_a_jugador' ? null : prestadorId,
+        receptor_id: tipo === 'a_externo' ? null : receptorId,
+        nombre_externo:
+          tipo === 'a_externo' || tipo === 'externo_a_jugador' ? nombreExterno.trim() : null,
+        inventario_id: c.inventario_id,
+        base_id: c.base_id,
+        lote_id: loteId,
+        card_id: c.card_id,
+        card_nombre: c.card_nombre,
+        card_imagen_url: c.card_imagen_url,
+        rareza: c.rareza,
+        cantidad: c.cantidad,
+        estado: 'activo_auditado',
+        foto_url: fotoUrl,
+        notas: notas.trim() || null,
+        creado_por: user.id,
+        fecha_creacion: fechaISO,
+      }));
+
+      const { data: creados, error: errInsert } = await supabase
         .from('prestamos')
-        .insert(payload)
-        .select('id, inventario_id, card_nombre')
-        .single();
+        .insert(filas)
+        .select('id, inventario_id, card_nombre');
 
       if (errInsert) throw errInsert;
 
-      // Dejar constancia en auditoria_logs
-      await supabase.from('auditoria_logs').insert({
-        prestamo_id: prestamoCreado.id,
-        inventario_id: prestamoCreado.inventario_id,
-        admin_id: user.id,
-        accion: 'registro_migracion',
-        nota: notas.trim() || 'Préstamo registrado directamente por admin',
-      });
+      // Dejar constancia en auditoria_logs por cada fila creada
+      if (creados && creados.length > 0) {
+        const logs = creados.map((p) => ({
+          prestamo_id: p.id,
+          inventario_id: p.inventario_id,
+          admin_id: user.id,
+          accion: 'registro_migracion',
+          nota: notas.trim() || 'Préstamo registrado directamente por admin',
+        }));
+        await supabase.from('auditoria_logs').insert(logs);
+      }
 
-      // Limpiar solo la carta para poder cargar la siguiente rápido
+      const totalRegistradas = cartasFinales.length;
+      setListaCartas([]);
       setInventarioId('');
       setCartaLibre(null);
       setCantidad(1);
       setFotoFile(null);
       setAviso({
         tipo: 'ok',
-        texto: `Registrado y auditado: ${cantidad}x ${prestamoCreado.card_nombre}. Puedes cargar el siguiente.`,
+        texto:
+          totalRegistradas === 1
+            ? `Registrado y auditado: ${cartasFinales[0].cantidad}x ${cartasFinales[0].card_nombre}.`
+            : `Registrado lote de ${totalRegistradas} cartas ya auditadas.`,
       });
       await cargarDatos();
     } catch (err: unknown) {
@@ -213,13 +333,17 @@ export default function AdminRegistrarPrestamoPage() {
     return <div className="p-6 text-center text-sm text-zinc-400">Verificando permisos...</div>;
   }
 
+  const totalEnLote =
+    listaCartas.length +
+    (tipo === 'carpeta_a_jugador' ? (itemSeleccionado ? 1 : 0) : cartaLibre ? 1 : 0);
+
   return (
     <main className="max-w-2xl mx-auto p-4 space-y-4 pb-20">
       <div className="flex items-center justify-between gap-2">
         <div>
           <h1 className="text-lg font-bold">Registrar préstamo existente</h1>
           <p className="text-xs text-zinc-400">
-            Carga préstamos activos del Google Sheet ya auditados y con su fecha original
+            Carga una o varias cartas del Google Sheet ya auditadas y con su fecha original
           </p>
         </div>
         <Link
@@ -255,6 +379,8 @@ export default function AdminRegistrarPrestamoPage() {
               setTipo(e.target.value as TipoPrestamo);
               setInventarioId('');
               setCartaLibre(null);
+              setListaCartas([]);
+              setCantidad(1);
               setAviso(null);
             }}
             className="w-full rounded-lg bg-zinc-800 border border-zinc-700 px-3 py-2 text-sm"
@@ -292,7 +418,7 @@ export default function AdminRegistrarPrestamoPage() {
             tipo === 'externo_a_jugador') && (
             <div>
               <label className="block text-xs text-zinc-400 mb-1">
-                Quién tiene la carta (Equipo)
+                Quién tiene las cartas (Equipo)
               </label>
               <select
                 required
@@ -325,88 +451,170 @@ export default function AdminRegistrarPrestamoPage() {
           )}
         </div>
 
-        {/* Selección de carta */}
-        {tipo === 'carpeta_a_jugador' ? (
-          <div className="space-y-2">
-            <label className="block text-xs text-zinc-400">
-              Carta del inventario ({inventarioFiltrado.length} con stock)
-            </label>
-            <input
-              type="text"
-              value={filtroInv}
-              onChange={(e) => setFiltroInv(e.target.value)}
-              placeholder="Filtrar carta, rareza o base..."
-              className="w-full rounded-lg bg-zinc-800/70 border border-zinc-700 px-3 py-1.5 text-xs"
-            />
-            <select
-              required
-              value={inventarioId}
-              onChange={(e) => {
-                setInventarioId(e.target.value);
-                setCantidad(1);
-              }}
-              className="w-full rounded-lg bg-zinc-800 border border-zinc-700 px-3 py-2 text-sm"
-            >
-              <option value="">Selecciona una carta de la carpeta...</option>
-              {inventarioFiltrado.map((item) => (
-                <option key={item.id} value={item.id}>
-                  {item.nombre} — {item.set_code_rareza}
-                  {item.base?.nombre ? ` [${item.base.nombre}]` : ''} (disp: {item.stock_disponible})
-                </option>
-              ))}
-            </select>
-          </div>
-        ) : (
-          <div className="space-y-3">
-            <div>
-              <label className="block text-xs text-zinc-400 mb-1">Buscar carta</label>
-              <YgoCardSearch onSelect={(c) => setCartaLibre(c)} />
-            </div>
+        {/* Selección de cartas */}
+        <div className="space-y-3 bg-zinc-800/30 border border-zinc-800 rounded-xl p-3.5">
+          {tipo === 'carpeta_a_jugador' ? (
+            <div className="space-y-2.5">
+              <label className="block text-xs text-zinc-400">
+                Añadir cartas del inventario ({inventarioFiltrado.length} con stock)
+              </label>
+              <input
+                type="text"
+                value={filtroInv}
+                onChange={(e) => setFiltroInv(e.target.value)}
+                placeholder="Filtrar carta, rareza o base..."
+                className="w-full rounded-lg bg-zinc-800/70 border border-zinc-700 px-3 py-1.5 text-xs"
+              />
+              <select
+                value={inventarioId}
+                onChange={(e) => {
+                  setInventarioId(e.target.value);
+                  setCantidad(1);
+                }}
+                className="w-full rounded-lg bg-zinc-800 border border-zinc-700 px-3 py-2 text-sm"
+              >
+                <option value="">Selecciona una carta de la carpeta...</option>
+                {inventarioFiltrado.map((item) => (
+                  <option key={item.id} value={item.id}>
+                    {item.nombre} — {item.set_code_rareza}
+                    {item.base?.nombre ? ` [${item.base.nombre}]` : ''} (disp:{' '}
+                    {item.stock_disponible})
+                  </option>
+                ))}
+              </select>
 
-            {cartaLibre && (
-              <div className="space-y-3 bg-zinc-800/40 p-3 rounded-xl border border-zinc-800">
-                <div className="flex items-center gap-3">
-                  <img
-                    src={cartaLibre.card_images[0]?.image_url_small}
-                    alt={cartaLibre.name}
-                    className="w-10 h-14 rounded object-cover"
-                  />
-                  <p className="text-sm font-semibold">{cartaLibre.name}</p>
+              {itemSeleccionado && (
+                <div className="flex items-end gap-2 pt-1">
+                  <div className="w-28">
+                    <label className="block text-xs text-zinc-400 mb-1">
+                      Cant. (máx. {stockRestanteSeleccionado})
+                    </label>
+                    <input
+                      type="number"
+                      min={1}
+                      max={Math.max(1, stockRestanteSeleccionado)}
+                      value={cantidad}
+                      onChange={(e) => setCantidad(Math.max(1, Number(e.target.value)))}
+                      className="w-full rounded-lg bg-zinc-800 border border-zinc-700 px-3 py-2 text-sm"
+                    />
+                  </div>
+                  <button
+                    type="button"
+                    disabled={stockRestanteSeleccionado <= 0}
+                    onClick={agregarCartaCarpeta}
+                    className="flex-1 bg-zinc-700 hover:bg-zinc-600 disabled:opacity-40 text-zinc-100 text-xs font-semibold py-2.5 px-3 rounded-lg transition"
+                  >
+                    + Añadir a la lista
+                  </button>
                 </div>
-                <RarezaSelector card={cartaLibre} value={rarezaLibre} onChange={setRarezaLibre} />
+              )}
+            </div>
+          ) : (
+            <div className="space-y-3">
+              <div>
+                <label className="block text-xs text-zinc-400 mb-1">Buscar y añadir cartas</label>
+                <YgoCardSearch onSelect={(c) => setCartaLibre(c)} />
               </div>
-            )}
-          </div>
-        )}
 
-        {/* Cantidad y fecha original */}
-        <div className="grid grid-cols-2 gap-3">
-          <div>
-            <label className="block text-xs text-zinc-400 mb-1">
-              Cantidad
-              {itemSeleccionado ? ` (máx. ${itemSeleccionado.stock_disponible})` : ''}
-            </label>
-            <input
-              type="number"
-              min={1}
-              max={itemSeleccionado ? itemSeleccionado.stock_disponible : undefined}
-              required
-              value={cantidad}
-              onChange={(e) => setCantidad(Number(e.target.value))}
-              className="w-full rounded-lg bg-zinc-800 border border-zinc-700 px-3 py-2 text-sm"
-            />
-          </div>
+              {cartaLibre && (
+                <div className="space-y-3 bg-zinc-900/60 p-3 rounded-xl border border-zinc-800">
+                  <div className="flex items-center justify-between gap-3">
+                    <div className="flex items-center gap-3 min-w-0">
+                      <img
+                        src={cartaLibre.card_images[0]?.image_url_small}
+                        alt={cartaLibre.name}
+                        className="w-10 h-14 rounded object-cover shrink-0"
+                      />
+                      <p className="text-sm font-semibold truncate">{cartaLibre.name}</p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setCartaLibre(null)}
+                      className="text-xs text-zinc-400 hover:text-zinc-200"
+                    >
+                      Quitar
+                    </button>
+                  </div>
 
-          <div>
-            <label className="block text-xs text-zinc-400 mb-1">Fecha original del préstamo</label>
-            <input
-              type="date"
-              required
-              value={fechaOriginal}
-              onChange={(e) => setFechaOriginal(e.target.value)}
-              className="w-full rounded-lg bg-zinc-800 border border-zinc-700 px-3 py-2 text-sm"
-            />
-          </div>
+                  <RarezaSelector
+                    card={cartaLibre}
+                    value={rarezaLibre}
+                    onChange={setRarezaLibre}
+                  />
+
+                  <div className="flex items-end gap-2">
+                    <div className="w-24">
+                      <label className="block text-xs text-zinc-400 mb-1">Cantidad</label>
+                      <input
+                        type="number"
+                        min={1}
+                        value={cantidad}
+                        onChange={(e) => setCantidad(Math.max(1, Number(e.target.value)))}
+                        className="w-full rounded-lg bg-zinc-800 border border-zinc-700 px-3 py-2 text-sm"
+                      />
+                    </div>
+                    <button
+                      type="button"
+                      onClick={agregarCartaLibre}
+                      className="flex-1 bg-zinc-700 hover:bg-zinc-600 text-zinc-100 text-xs font-semibold py-2.5 px-3 rounded-lg transition"
+                    >
+                      + Añadir a la lista
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* Lista acumulada */}
+          {listaCartas.length > 0 && (
+            <div className="space-y-1.5 pt-2 border-t border-zinc-800">
+              <p className="text-xs font-semibold text-amber-400">
+                Cartas listas para registrar ({listaCartas.length})
+              </p>
+              {listaCartas.map((c) => (
+                <div
+                  key={c.uid}
+                  className="flex items-center justify-between gap-2 bg-zinc-900 border border-zinc-800 rounded-lg p-2"
+                >
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    {c.card_imagen_url && (
+                      <img
+                        src={c.card_imagen_url}
+                        alt={c.card_nombre}
+                        className="w-7 h-10 object-cover rounded shrink-0"
+                      />
+                    )}
+                    <div className="min-w-0">
+                      <p className="text-xs font-medium truncate">
+                        {c.cantidad}x {c.card_nombre}
+                      </p>
+                      <p className="text-[10px] text-zinc-400 truncate">{c.rareza}</p>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => quitarCarta(c.uid)}
+                    className="text-xs text-red-400 hover:text-red-300 px-2 py-1 shrink-0"
+                  >
+                    Eliminar
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+
+        {/* Fecha original */}
+        <div>
+          <label className="block text-xs text-zinc-400 mb-1">Fecha original del préstamo</label>
+          <input
+            type="date"
+            required
+            value={fechaOriginal}
+            onChange={(e) => setFechaOriginal(e.target.value)}
+            className="w-full rounded-lg bg-zinc-800 border border-zinc-700 px-3 py-2 text-sm"
+          />
         </div>
 
         {/* Constancia y notas */}
@@ -438,7 +646,11 @@ export default function AdminRegistrarPrestamoPage() {
           disabled={guardando}
           className="w-full bg-amber-600 hover:bg-amber-500 disabled:opacity-50 text-white text-sm font-medium py-2.5 rounded-lg transition"
         >
-          {guardando ? 'Registrando...' : 'Guardar préstamo ya auditado'}
+          {guardando
+            ? 'Registrando...'
+            : totalEnLote > 1
+            ? `Guardar lote (${totalEnLote} cartas ya auditadas)`
+            : 'Guardar préstamo ya auditado'}
         </button>
       </form>
     </main>

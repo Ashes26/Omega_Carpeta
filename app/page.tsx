@@ -18,9 +18,11 @@ export default function CatalogoPage() {
   const [soloDisponibles, setSoloDisponibles] = useState(true);
   const [aviso, setAviso] = useState<{ tipo: 'ok' | 'err'; texto: string } | null>(null);
 
-  // Modal: pedir carta suelta
-  const [cartaModal, setCartaModal] = useState<InventarioItem | null>(null);
-  const [cantidadPedir, setCantidadPedir] = useState(1);
+  // Carrito de cartas sueltas: { [inventario_id]: cantidad }
+  const [carrito, setCarrito] = useState<Record<string, number>>({});
+  const [mostrarModalCarrito, setMostrarModalCarrito] = useState(false);
+
+  // Campos compartidos para confirmar préstamo (carrito o base)
   const [notaModal, setNotaModal] = useState('');
   const [fotoFile, setFotoFile] = useState<File | null>(null);
   const [enviando, setEnviando] = useState(false);
@@ -54,11 +56,87 @@ export default function CatalogoPage() {
     setTimeout(() => setAviso(null), 4500);
   };
 
-  const abrirModalCarta = (item: InventarioItem) => {
-    setCartaModal(item);
-    setCantidadPedir(1);
+  // Manejo del carrito
+  const cambiarCantidadCarrito = (item: InventarioItem, nuevaCant: number) => {
+    setCarrito((prev) => {
+      const siguiente = { ...prev };
+      if (nuevaCant <= 0) {
+        delete siguiente[item.id];
+      } else {
+        siguiente[item.id] = Math.min(item.stock_disponible, nuevaCant);
+      }
+      return siguiente;
+    });
+  };
+
+  const itemsCarrito = useMemo(() => {
+    return inventario
+      .filter((item) => (carrito[item.id] ?? 0) > 0)
+      .map((item) => ({
+        item,
+        cantidad: Math.min(carrito[item.id], item.stock_disponible),
+      }))
+      .filter((entry) => entry.cantidad > 0);
+  }, [inventario, carrito]);
+
+  const totalCopiasCarrito = useMemo(
+    () => itemsCarrito.reduce((acc, entry) => acc + entry.cantidad, 0),
+    [itemsCarrito]
+  );
+
+  const abrirModalCarrito = () => {
     setNotaModal('');
     setFotoFile(null);
+    setMostrarModalCarrito(true);
+  };
+
+  const confirmarPrestamoCarrito = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!user || itemsCarrito.length === 0) return;
+    setEnviando(true);
+
+    try {
+      let fotoUrl: string | null = null;
+      if (fotoFile) {
+        fotoUrl = await subirEvidencia(fotoFile, user.id);
+      }
+
+      const loteId = itemsCarrito.length > 1 ? crypto.randomUUID() : null;
+
+      const filas = itemsCarrito.map(({ item, cantidad }) => ({
+        tipo: 'carpeta_a_jugador',
+        receptor_id: user.id,
+        creado_por: user.id,
+        inventario_id: item.id,
+        base_id: item.base_id,
+        lote_id: loteId,
+        card_id: item.card_id,
+        card_nombre: item.nombre,
+        card_imagen_url: item.imagen_url,
+        rareza: item.set_code_rareza,
+        cantidad,
+        estado: 'activo_sin_auditar',
+        foto_url: fotoUrl,
+        notas: notaModal.trim() || null,
+      }));
+
+      const { error } = await supabase.from('prestamos').insert(filas);
+      if (error) throw error;
+
+      setCarrito({});
+      setMostrarModalCarrito(false);
+      mostrarAviso(
+        'ok',
+        itemsCarrito.length === 1
+          ? `Registrado: ${itemsCarrito[0].cantidad}x ${itemsCarrito[0].item.nombre}. Pendiente de auditoría.`
+          : `Registrado lote de ${itemsCarrito.length} cartas (${totalCopiasCarrito} copias). Pendiente de auditoría.`
+      );
+      cargarCatalogo();
+    } catch (err: unknown) {
+      mostrarAviso('err', err instanceof Error ? err.message : 'Error al registrar el préstamo.');
+    } finally {
+      setEnviando(false);
+    }
   };
 
   const abrirModalBase = (base: Base) => {
@@ -73,45 +151,6 @@ export default function CatalogoPage() {
     setNotaModal('');
     setFotoFile(null);
     setBaseModal(base);
-  };
-
-  const confirmarPrestamoCarta = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!cartaModal || !user) return;
-    setEnviando(true);
-
-    try {
-      let fotoUrl: string | null = null;
-      if (fotoFile) {
-        fotoUrl = await subirEvidencia(fotoFile, user.id);
-      }
-
-      const { error } = await supabase.from('prestamos').insert({
-        tipo: 'carpeta_a_jugador',
-        receptor_id: user.id,
-        creado_por: user.id,
-        inventario_id: cartaModal.id,
-        base_id: cartaModal.base_id,
-        card_id: cartaModal.card_id,
-        card_nombre: cartaModal.nombre,
-        card_imagen_url: cartaModal.imagen_url,
-        rareza: cartaModal.set_code_rareza,
-        cantidad: cantidadPedir,
-        estado: 'activo_sin_auditar',
-        foto_url: fotoUrl,
-        notas: notaModal.trim() || null,
-      });
-
-      if (error) throw error;
-
-      setCartaModal(null);
-      mostrarAviso('ok', `Registrado: ${cantidadPedir}x ${cartaModal.nombre}. Queda pendiente de auditoría.`);
-      cargarCatalogo();
-    } catch (err: unknown) {
-      mostrarAviso('err', err instanceof Error ? err.message : 'Error al registrar préstamo.');
-    } finally {
-      setEnviando(false);
-    }
   };
 
   const confirmarPrestamoBase = async (e: React.FormEvent) => {
@@ -134,7 +173,7 @@ export default function CatalogoPage() {
         fotoUrl = await subirEvidencia(fotoFile, user.id);
       }
 
-      const loteId = crypto.randomUUID();
+      const loteId = cartasElegidas.length > 1 ? crypto.randomUUID() : null;
       const filas = cartasElegidas.map((item) => ({
         tipo: 'carpeta_a_jugador',
         receptor_id: user.id,
@@ -186,7 +225,7 @@ export default function CatalogoPage() {
   }
 
   return (
-    <main className="max-w-4xl mx-auto p-4 space-y-4 pb-20">
+    <main className="max-w-4xl mx-auto p-4 space-y-4 pb-28">
       {/* Pestañas */}
       <div className="flex gap-2 bg-zinc-900 p-1 rounded-xl border border-zinc-800">
         <button
@@ -247,55 +286,88 @@ export default function CatalogoPage() {
             </p>
           ) : (
             <div className="space-y-2">
-              {cartasFiltradas.map((item) => (
-                <div
-                  key={item.id}
-                  className="flex items-center justify-between gap-3 bg-zinc-900 border border-zinc-800 rounded-xl p-3"
-                >
-                  <div className="flex items-center gap-3 min-w-0">
-                    {item.imagen_url && (
-                      <img
-                        src={item.imagen_url}
-                        alt={item.nombre}
-                        className="w-11 h-16 object-cover rounded shrink-0"
-                      />
-                    )}
-                    <div className="min-w-0">
-                      <p className="text-sm font-semibold truncate">{item.nombre}</p>
-                      <p className="text-xs text-zinc-400 truncate">{item.set_code_rareza}</p>
-                      <div className="flex flex-wrap gap-1.5 mt-1">
-                        <span
-                          className={`text-[10px] px-1.5 py-0.5 rounded font-medium ${
-                            item.stock_disponible > 0
-                              ? 'bg-emerald-950 text-emerald-300 border border-emerald-800'
-                              : 'bg-zinc-800 text-zinc-500'
-                          }`}
-                        >
-                          Disp: {item.stock_disponible}/{item.stock_total}
-                        </span>
-                        {item.base?.nombre && (
-                          <span className="text-[10px] bg-indigo-950 text-indigo-300 border border-indigo-800 px-1.5 py-0.5 rounded">
-                            {item.base.nombre}
+              {cartasFiltradas.map((item) => {
+                const enCarrito = carrito[item.id] ?? 0;
+
+                return (
+                  <div
+                    key={item.id}
+                    className={`flex items-center justify-between gap-3 bg-zinc-900 border rounded-xl p-3 transition ${
+                      enCarrito > 0 ? 'border-indigo-600/80 bg-indigo-950/20' : 'border-zinc-800'
+                    }`}
+                  >
+                    <div className="flex items-center gap-3 min-w-0">
+                      {item.imagen_url && (
+                        <img
+                          src={item.imagen_url}
+                          alt={item.nombre}
+                          className="w-11 h-16 object-cover rounded shrink-0"
+                        />
+                      )}
+                      <div className="min-w-0">
+                        <p className="text-sm font-semibold truncate">{item.nombre}</p>
+                        <p className="text-xs text-zinc-400 truncate">{item.set_code_rareza}</p>
+                        <div className="flex flex-wrap gap-1.5 mt-1">
+                          <span
+                            className={`text-[10px] px-1.5 py-0.5 rounded font-medium ${
+                              item.stock_disponible > 0
+                                ? 'bg-emerald-950 text-emerald-300 border border-emerald-800'
+                                : 'bg-zinc-800 text-zinc-500'
+                            }`}
+                          >
+                            Disp: {item.stock_disponible}/{item.stock_total}
                           </span>
-                        )}
-                        {item.tipo_propiedad === 'prestada_a_carpeta' && (
-                          <span className="text-[10px] bg-amber-950 text-amber-300 border border-amber-800 px-1.5 py-0.5 rounded">
-                            De: {item.dueno?.nombre ?? 'Jugador'}
-                          </span>
-                        )}
+                          {item.base?.nombre && (
+                            <span className="text-[10px] bg-indigo-950 text-indigo-300 border border-indigo-800 px-1.5 py-0.5 rounded">
+                              {item.base.nombre}
+                            </span>
+                          )}
+                          {item.tipo_propiedad === 'prestada_a_carpeta' && (
+                            <span className="text-[10px] bg-amber-950 text-amber-300 border border-amber-800 px-1.5 py-0.5 rounded">
+                              De: {item.dueno?.nombre ?? 'Jugador'}
+                            </span>
+                          )}
+                        </div>
                       </div>
                     </div>
-                  </div>
 
-                  <button
-                    disabled={item.stock_disponible <= 0}
-                    onClick={() => abrirModalCarta(item)}
-                    className="shrink-0 bg-indigo-600 hover:bg-indigo-500 disabled:bg-zinc-800 disabled:text-zinc-500 text-white text-xs font-medium px-3.5 py-2 rounded-lg transition"
-                  >
-                    {item.stock_disponible > 0 ? 'Pedir' : 'Agotada'}
-                  </button>
-                </div>
-              ))}
+                    {item.stock_disponible <= 0 ? (
+                      <span className="shrink-0 bg-zinc-800 text-zinc-500 text-xs font-medium px-3 py-2 rounded-lg">
+                        Agotada
+                      </span>
+                    ) : enCarrito === 0 ? (
+                      <button
+                        type="button"
+                        onClick={() => cambiarCantidadCarrito(item, 1)}
+                        className="shrink-0 bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-medium px-3 py-2 rounded-lg transition"
+                      >
+                        + Añadir
+                      </button>
+                    ) : (
+                      <div className="shrink-0 flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => cambiarCantidadCarrito(item, enCarrito - 1)}
+                          className="w-7 h-7 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-sm font-bold"
+                        >
+                          -
+                        </button>
+                        <span className="w-6 text-center text-xs font-bold text-indigo-300">
+                          {enCarrito}
+                        </span>
+                        <button
+                          type="button"
+                          disabled={enCarrito >= item.stock_disponible}
+                          onClick={() => cambiarCantidadCarrito(item, enCarrito + 1)}
+                          className="w-7 h-7 rounded-lg bg-indigo-600 hover:bg-indigo-500 disabled:bg-zinc-800 disabled:text-zinc-600 text-white text-sm font-bold"
+                        >
+                          +
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
             </div>
           )}
         </>
@@ -340,74 +412,132 @@ export default function CatalogoPage() {
         </div>
       )}
 
-      {/* MODAL: PEDIR CARTA SUELTA */}
-      {cartaModal && (
+      {/* BARRA FLOTANTE DEL CARRITO */}
+      {tab === 'cartas' && itemsCarrito.length > 0 && (
+        <div className="fixed bottom-4 left-4 right-4 z-30 max-w-4xl mx-auto">
+          <div className="bg-zinc-900/95 backdrop-blur border border-indigo-500/70 shadow-2xl rounded-2xl p-3 flex items-center justify-between gap-3">
+            <div className="min-w-0">
+              <p className="text-xs font-bold text-zinc-100">
+                {itemsCarrito.length} {itemsCarrito.length === 1 ? 'carta' : 'cartas'} ({totalCopiasCarrito}{' '}
+                {totalCopiasCarrito === 1 ? 'copia' : 'copias'})
+              </p>
+              <button
+                type="button"
+                onClick={() => setCarrito({})}
+                className="text-[11px] text-zinc-400 hover:text-red-400"
+              >
+                Vaciar selección
+              </button>
+            </div>
+            <button
+              type="button"
+              onClick={abrirModalCarrito}
+              className="shrink-0 bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold px-4 py-2.5 rounded-xl transition"
+            >
+              Revisar y pedir →
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* MODAL: CONFIRMAR CARRITO DE CARTAS */}
+      {mostrarModalCarrito && (
         <div className="fixed inset-0 z-40 bg-black/75 flex items-end sm:items-center justify-center p-4">
           <form
-            onSubmit={confirmarPrestamoCarta}
-            className="w-full max-w-md bg-zinc-900 border border-zinc-800 rounded-2xl p-5 space-y-4"
+            onSubmit={confirmarPrestamoCarrito}
+            className="w-full max-w-lg max-h-[85vh] flex flex-col bg-zinc-900 border border-zinc-800 rounded-2xl p-5 space-y-4"
           >
-            <div className="flex items-center gap-3">
-              {cartaModal.imagen_url && (
-                <img
-                  src={cartaModal.imagen_url}
-                  alt={cartaModal.nombre}
-                  className="w-12 h-17 rounded object-cover"
-                />
-              )}
+            <div>
+              <h3 className="font-bold text-sm">
+                Confirmar préstamo ({itemsCarrito.length}{' '}
+                {itemsCarrito.length === 1 ? 'carta' : 'cartas'})
+              </h3>
+              <p className="text-xs text-zinc-400">
+                Todas quedarán agrupadas en un mismo lote con una sola foto
+              </p>
+            </div>
+
+            <div className="overflow-y-auto space-y-2 pr-1 flex-1">
+              {itemsCarrito.map(({ item, cantidad }) => (
+                <div
+                  key={item.id}
+                  className="flex items-center justify-between gap-2 bg-zinc-800/60 rounded-lg p-2.5"
+                >
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    {item.imagen_url && (
+                      <img
+                        src={item.imagen_url}
+                        alt={item.nombre}
+                        className="w-8 h-12 object-cover rounded shrink-0"
+                      />
+                    )}
+                    <div className="min-w-0">
+                      <p className="text-xs font-medium truncate">{item.nombre}</p>
+                      <p className="text-[10px] text-zinc-400 truncate">
+                        {item.set_code_rareza}
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => cambiarCantidadCarrito(item, cantidad - 1)}
+                      className="w-6 h-6 rounded bg-zinc-900 hover:bg-zinc-700 text-xs font-bold"
+                    >
+                      -
+                    </button>
+                    <span className="w-5 text-center text-xs font-semibold">{cantidad}</span>
+                    <button
+                      type="button"
+                      disabled={cantidad >= item.stock_disponible}
+                      onClick={() => cambiarCantidadCarrito(item, cantidad + 1)}
+                      className="w-6 h-6 rounded bg-zinc-900 hover:bg-zinc-700 disabled:opacity-40 text-xs font-bold"
+                    >
+                      +
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+
+            <div className="space-y-2.5 border-t border-zinc-800 pt-3">
               <div>
-                <h3 className="font-bold text-sm">{cartaModal.nombre}</h3>
-                <p className="text-xs text-zinc-400">{cartaModal.set_code_rareza}</p>
+                <label className="block text-xs text-zinc-400 mb-1">
+                  Foto de evidencia (opcional)
+                </label>
+                <input
+                  type="file"
+                  accept="image/*"
+                  capture="environment"
+                  onChange={(e) => setFotoFile(e.target.files?.[0] ?? null)}
+                  className="w-full text-xs text-zinc-400 file:mr-3 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:bg-zinc-800 file:text-zinc-200"
+                />
               </div>
-            </div>
 
-            <div>
-              <label className="block text-xs text-zinc-400 mb-1">
-                Cantidad (máx. {cartaModal.stock_disponible})
-              </label>
-              <input
-                type="number"
-                min={1}
-                max={cartaModal.stock_disponible}
-                value={cantidadPedir}
-                onChange={(e) => setCantidadPedir(Number(e.target.value))}
-                className="w-full rounded-lg bg-zinc-800 border border-zinc-700 px-3 py-2 text-sm"
-              />
-            </div>
-
-            <div>
-              <label className="block text-xs text-zinc-400 mb-1">Foto de evidencia (opcional)</label>
-              <input
-                type="file"
-                accept="image/*"
-                capture="environment"
-                onChange={(e) => setFotoFile(e.target.files?.[0] ?? null)}
-                className="w-full text-xs text-zinc-400 file:mr-3 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:bg-zinc-800 file:text-zinc-200"
-              />
-            </div>
-
-            <div>
-              <label className="block text-xs text-zinc-400 mb-1">Nota (opcional)</label>
-              <input
-                type="text"
-                value={notaModal}
-                onChange={(e) => setNotaModal(e.target.value)}
-                placeholder="Ej: Para el local de hoy"
-                className="w-full rounded-lg bg-zinc-800 border border-zinc-700 px-3 py-2 text-sm"
-              />
+              <div>
+                <label className="block text-xs text-zinc-400 mb-1">Nota (opcional)</label>
+                <input
+                  type="text"
+                  value={notaModal}
+                  onChange={(e) => setNotaModal(e.target.value)}
+                  placeholder="Ej: Para el local de hoy"
+                  className="w-full rounded-lg bg-zinc-800 border border-zinc-700 px-3 py-2 text-sm"
+                />
+              </div>
             </div>
 
             <div className="flex gap-2">
               <button
                 type="submit"
-                disabled={enviando}
+                disabled={enviando || itemsCarrito.length === 0}
                 className="flex-1 bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-white text-sm font-medium py-2.5 rounded-lg"
               >
                 {enviando ? 'Registrando...' : 'Confirmar préstamo'}
               </button>
               <button
                 type="button"
-                onClick={() => setCartaModal(null)}
+                onClick={() => setMostrarModalCarrito(false)}
                 className="px-4 bg-zinc-800 hover:bg-zinc-700 text-zinc-300 text-sm rounded-lg"
               >
                 Cancelar

@@ -4,9 +4,8 @@ import { useEffect, useState, useCallback } from 'react';
 import { useRouter } from 'next/navigation';
 import { supabase } from '@/lib/supabase';
 import { useAuth } from '@/context/AuthContext';
-import { Base, InventarioItem, Perfil, TipoPropiedad, YgoCard } from '@/types/database';
-import { YgoCardSearch } from '@/components/YgoCardSearch';
-import { RarezaSelector } from '@/components/RarezaSelector';
+import { Base, InventarioItem, Perfil, TipoPropiedad } from '@/types/database';
+import { CargaRapidaInventario } from '@/components/CargaRapidaInventario';
 
 export default function AdminInventarioPage() {
   const { user, esAdmin, loading } = useAuth();
@@ -24,15 +23,6 @@ export default function AdminInventarioPage() {
   const [baseDesc, setBaseDesc] = useState('');
   const [basePropiedad, setBasePropiedad] = useState<TipoPropiedad>('donada');
   const [baseDuenoId, setBaseDuenoId] = useState('');
-
-  // Estado formulario: Agregar Carta
-  const [cartaSeleccionada, setCartaSeleccionada] = useState<YgoCard | null>(null);
-  const [rareza, setRareza] = useState('Común');
-  const [cantidad, setCantidad] = useState(1);
-  const [tipoPropiedad, setTipoPropiedad] = useState<TipoPropiedad>('donada');
-  const [duenoId, setDuenoId] = useState('');
-  const [baseId, setBaseId] = useState('');
-  const [guardando, setGuardando] = useState(false);
 
   const cargarDatos = useCallback(async () => {
     const [resPerfiles, resBases, resInv] = await Promise.all([
@@ -88,44 +78,6 @@ export default function AdminInventarioPage() {
     setBaseDuenoId('');
     setMostrarFormBase(false);
     mostrarAviso('ok', 'Base creada correctamente.');
-    cargarDatos();
-  };
-
-  const handleAgregarCarta = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!cartaSeleccionada) return;
-    if (tipoPropiedad === 'prestada_a_carpeta' && !duenoId) {
-      mostrarAviso('err', 'Indica el dueño de la carta prestada a la carpeta.');
-      return;
-    }
-
-    setGuardando(true);
-    const { error } = await supabase.from('inventario_carpeta').insert({
-      card_id: cartaSeleccionada.id,
-      nombre: cartaSeleccionada.name,
-      imagen_url: cartaSeleccionada.card_images[0]?.image_url_small ?? null,
-      set_code_rareza: rareza.trim() || 'Sin especificar',
-      stock_total: cantidad,
-      stock_disponible: cantidad,
-      tipo_propiedad: tipoPropiedad,
-      dueno_id: tipoPropiedad === 'prestada_a_carpeta' ? duenoId : null,
-      base_id: baseId || null,
-    });
-    setGuardando(false);
-
-    if (error) {
-      if (error.code === '23505') {
-        mostrarAviso('err', 'Esa carta con la misma rareza, dueño y base ya existe. Usa el botón +1 en la lista de abajo.');
-      } else {
-        mostrarAviso('err', error.message);
-      }
-      return;
-    }
-
-    setCartaSeleccionada(null);
-    setRareza('Común');
-    setCantidad(1);
-    mostrarAviso('ok', 'Carta agregada al inventario.');
     cargarDatos();
   };
 
@@ -248,125 +200,12 @@ export default function AdminInventarioPage() {
         </form>
       )}
 
-      {/* FORMULARIO: AGREGAR CARTA */}
-      <section className="bg-zinc-900 border border-zinc-800 rounded-xl p-4 space-y-4">
-        <h2 className="text-sm font-semibold">Agregar Carta a la Carpeta</h2>
-
-        <YgoCardSearch
-          onSelect={(card) => {
-            setCartaSeleccionada(card);
-            const primerSet = card.card_sets?.[0];
-            if (primerSet) {
-              setRareza(`${primerSet.set_code} (${primerSet.set_rarity})`);
-            } else {
-              setRareza('Sin especificar');
-            }
-          }}
-        />
-
-        {cartaSeleccionada && (
-          <form onSubmit={handleAgregarCarta} className="space-y-4 pt-2 border-t border-zinc-800">
-            <div className="flex items-center gap-3">
-              <img
-                src={cartaSeleccionada.card_images[0]?.image_url_small}
-                alt={cartaSeleccionada.name}
-                className="w-12 h-17 rounded object-cover"
-              />
-              <div>
-                <p className="font-semibold text-sm">{cartaSeleccionada.name}</p>
-                <p className="text-xs text-zinc-400">ID: {cartaSeleccionada.id}</p>
-              </div>
-            </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div className="sm:col-span-2">
-                <RarezaSelector
-                    card={cartaSeleccionada}
-                    value={rareza}
-                    onChange={setRareza}
-                />
-                </div>
-              <div>
-                <label className="block text-xs text-zinc-400 mb-1">Cantidad</label>
-                <input
-                  type="number"
-                  min={1}
-                  required
-                  value={cantidad}
-                  onChange={(e) => setCantidad(Number(e.target.value))}
-                  className="w-full rounded-lg bg-zinc-800 border border-zinc-700 px-3 py-2 text-sm"
-                />
-              </div>
-
-              <div>
-                <label className="block text-xs text-zinc-400 mb-1">Propiedad</label>
-                <select
-                  value={tipoPropiedad}
-                  onChange={(e) => setTipoPropiedad(e.target.value as TipoPropiedad)}
-                  className="w-full rounded-lg bg-zinc-800 border border-zinc-700 px-3 py-2 text-sm"
-                >
-                  <option value="donada">Donada (del equipo)</option>
-                  <option value="prestada_a_carpeta">Prestada a la carpeta</option>
-                </select>
-              </div>
-
-              {tipoPropiedad === 'prestada_a_carpeta' && (
-                <div>
-                  <label className="block text-xs text-zinc-400 mb-1">Dueño de la carta</label>
-                  <select
-                    required
-                    value={duenoId}
-                    onChange={(e) => setDuenoId(e.target.value)}
-                    className="w-full rounded-lg bg-zinc-800 border border-zinc-700 px-3 py-2 text-sm"
-                  >
-                    <option value="">Selecciona jugador...</option>
-                    {perfiles.map((p) => (
-                      <option key={p.id} value={p.id}>
-                        {p.nombre}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-              )}
-
-              <div className="sm:col-span-2">
-                <label className="block text-xs text-zinc-400 mb-1">
-                  ¿Pertenece a una Base? (Opcional)
-                </label>
-                <select
-                  value={baseId}
-                  onChange={(e) => setBaseId(e.target.value)}
-                  className="w-full rounded-lg bg-zinc-800 border border-zinc-700 px-3 py-2 text-sm"
-                >
-                  <option value="">Carta suelta (sin base)</option>
-                  {bases.map((b) => (
-                    <option key={b.id} value={b.id}>
-                      {b.nombre}
-                    </option>
-                  ))}
-                </select>
-              </div>
-            </div>
-
-            <div className="flex gap-2">
-              <button
-                type="submit"
-                disabled={guardando}
-                className="bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-white text-sm font-medium px-4 py-2 rounded-lg"
-              >
-                {guardando ? 'Guardando...' : 'Agregar a la carpeta'}
-              </button>
-              <button
-                type="button"
-                onClick={() => setCartaSeleccionada(null)}
-                className="bg-zinc-800 hover:bg-zinc-700 text-zinc-300 text-sm px-4 py-2 rounded-lg"
-              >
-                Cancelar
-              </button>
-            </div>
-          </form>
-        )}
-      </section>
+      {/* FORMULARIO: CARGA RÁPIDA POR LOTES Y MÚLTIPLES RAREZAS */}
+      <CargaRapidaInventario
+        bases={bases}
+        perfiles={perfiles}
+        onGuardado={cargarDatos}
+      />
 
       {/* LISTA ACTUAL DEL INVENTARIO */}
       <section className="space-y-3">
