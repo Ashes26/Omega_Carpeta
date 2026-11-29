@@ -5,6 +5,7 @@ import { useRouter } from 'next/navigation';
 import { supabase } from '@/lib/supabase';
 import { useAuth } from '@/context/AuthContext';
 import { AuditoriaLog, EstadoPrestamo, Prestamo } from '@/types/database';
+import Link from 'next/link';
 
 type TabAuditoria = 'por_verificar' | 'devoluciones' | 'activos' | 'logs';
 
@@ -325,18 +326,26 @@ export default function AdminAuditoriaPage() {
 
   return (
     <main className="max-w-4xl mx-auto p-4 space-y-4 pb-20">
-      <div className="flex items-center justify-between gap-2">
+      <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
           <h1 className="text-lg font-bold">Panel de Auditoría</h1>
           <p className="text-xs text-zinc-400">Verifica salidas y confirma devoluciones físicas</p>
         </div>
-        <button
-          type="button"
-          onClick={exportarCSV}
-          className="text-xs bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 px-3 py-1.5 rounded-lg"
-        >
-          {tab === 'logs' ? 'Exportar Logs CSV' : 'Exportar CSV'}
-        </button>
+        <div className="flex items-center gap-2">
+          <Link
+            href="/admin/registrar-prestamo"
+            className="text-xs bg-amber-600 hover:bg-amber-500 text-white font-medium px-3 py-1.5 rounded-lg"
+          >
+            + Registrar préstamo
+          </Link>
+          <button
+            type="button"
+            onClick={exportarCSV}
+            className="text-xs bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 px-3 py-1.5 rounded-lg"
+          >
+            {tab === 'logs' ? 'Exportar Logs CSV' : 'Exportar CSV'}
+          </button>
+        </div>
       </div>
 
       {/* Pestañas */}
