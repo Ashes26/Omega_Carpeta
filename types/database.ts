@@ -94,3 +94,24 @@ export interface Prestamo {
   receptor?: { nombre: string } | null;
   base?: { nombre: string } | null;
 }
+
+export interface AuditoriaLog {
+  id: string;
+  prestamo_id: string | null;
+  inventario_id: string | null;
+  admin_id: string;
+  accion: string;
+  nota: string | null;
+  created_at: string;
+  admin?: { nombre: string } | null;
+  prestamo?: {
+    card_nombre: string | null;
+    cantidad: number;
+    tipo: TipoPrestamo;
+    nombre_externo: string | null;
+    base?: { nombre: string } | null;
+    prestador?: { nombre: string } | null;
+    receptor?: { nombre: string } | null;
+    creador?: { nombre: string } | null;
+  } | null;
+}
