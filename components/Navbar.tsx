@@ -53,6 +53,12 @@ export function Navbar() {
               >
                 Auditoría
               </Link>
+              <Link
+                href="/admin/usuarios"
+                className="text-xs font-medium whitespace-nowrap px-2 py-1 rounded-md text-amber-400 hover:bg-zinc-800"
+              >
+                Usuarios
+              </Link>              
             </>
           )}
         </div>
