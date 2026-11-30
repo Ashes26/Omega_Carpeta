@@ -4,8 +4,9 @@ import { useEffect, useState, useCallback } from 'react';
 import { useRouter } from 'next/navigation';
 import { supabase } from '@/lib/supabase';
 import { useAuth } from '@/context/AuthContext';
-import { Base, InventarioItem, Perfil, TipoPropiedad } from '@/types/database';
+import { Base, InventarioItem, Perfil, TipoPropiedad, YgoCard } from '@/types/database';
 import { CargaRapidaInventario } from '@/components/CargaRapidaInventario';
+import { RarezaSelector } from '@/components/RarezaSelector';
 
 export default function AdminInventarioPage() {
   const { user, esAdmin, loading } = useAuth();
@@ -23,6 +24,16 @@ export default function AdminInventarioPage() {
   const [baseDesc, setBaseDesc] = useState('');
   const [basePropiedad, setBasePropiedad] = useState<TipoPropiedad>('donada');
   const [baseDuenoId, setBaseDuenoId] = useState('');
+
+  // Estado modal: Editar Carta existente
+  const [itemEditando, setItemEditando] = useState<InventarioItem | null>(null);
+  const [cartaYgoEdit, setCartaYgoEdit] = useState<YgoCard | null>(null);
+  const [cargandoSets, setCargandoSets] = useState(false);
+  const [editRareza, setEditRareza] = useState('');
+  const [editPropiedad, setEditPropiedad] = useState<TipoPropiedad>('donada');
+  const [editDuenoId, setEditDuenoId] = useState('');
+  const [editBaseId, setEditBaseId] = useState('');
+  const [guardandoEdit, setGuardandoEdit] = useState(false);
 
   const cargarDatos = useCallback(async () => {
     const [resPerfiles, resBases, resInv] = await Promise.all([
@@ -49,7 +60,7 @@ export default function AdminInventarioPage() {
 
   const mostrarAviso = (tipo: 'ok' | 'err', texto: string) => {
     setMensaje({ tipo, texto });
-    setTimeout(() => setMensaje(null), 4000);
+    setTimeout(() => setMensaje(null), 4500);
   };
 
   const handleCrearBase = async (e: React.FormEvent) => {
@@ -103,6 +114,113 @@ export default function AdminInventarioPage() {
       mostrarAviso('err', error.message);
       return;
     }
+    cargarDatos();
+  };
+
+  const abrirModalEditar = async (item: InventarioItem) => {
+    setItemEditando(item);
+    setEditRareza(item.set_code_rareza);
+    setEditPropiedad(item.tipo_propiedad);
+    setEditDuenoId(item.dueno_id ?? '');
+    setEditBaseId(item.base_id ?? '');
+    setCartaYgoEdit(null);
+
+    if (item.card_id) {
+      setCargandoSets(true);
+      try {
+        const res = await fetch(
+          `https://db.ygoprodeck.com/api/v7/cardinfo.php?id=${item.card_id}`
+        );
+        if (res.ok) {
+          const json = await res.json();
+          if (json.data?.[0]) {
+            setCartaYgoEdit(json.data[0] as YgoCard);
+          }
+        }
+      } catch {
+        // Si falla la API, queda disponible el campo de texto manual
+      } finally {
+        setCargandoSets(false);
+      }
+    }
+  };
+
+  const handleGuardarEdicion = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!itemEditando) return;
+
+    if (editPropiedad === 'prestada_a_carpeta' && !editDuenoId) {
+      mostrarAviso('err', 'Selecciona el dueño de la carta prestada.');
+      return;
+    }
+
+    setGuardandoEdit(true);
+    const { error } = await supabase
+      .from('inventario_carpeta')
+      .update({
+        set_code_rareza: editRareza.trim() || 'Sin especificar',
+        tipo_propiedad: editPropiedad,
+        dueno_id: editPropiedad === 'prestada_a_carpeta' ? editDuenoId : null,
+        base_id: editBaseId || null,
+        updated_at: new Date().toISOString(),
+      })
+      .eq('id', itemEditando.id);
+    setGuardandoEdit(false);
+
+    if (error) {
+      if (error.code === '23505') {
+        mostrarAviso(
+          'err',
+          'Ya existe otra fila con esa misma carta, rareza, dueño y base. Ajusta el stock en esa fila en lugar de duplicarla.'
+        );
+      } else {
+        mostrarAviso('err', error.message);
+      }
+      return;
+    }
+
+    setItemEditando(null);
+    mostrarAviso('ok', `Carta "${itemEditando.nombre}" actualizada correctamente.`);
+    cargarDatos();
+  };
+
+  const handleEliminarCarta = async () => {
+    if (!itemEditando) return;
+
+    if (itemEditando.stock_disponible !== itemEditando.stock_total) {
+      mostrarAviso(
+        'err',
+        'No puedes eliminar esta carta porque tiene copias prestadas actualmente.'
+      );
+      return;
+    }
+
+    const confirmar = window.confirm(
+      `¿Eliminar "${itemEditando.nombre} (${itemEditando.set_code_rareza})" del inventario?`
+    );
+    if (!confirmar) return;
+
+    setGuardandoEdit(true);
+    const { error } = await supabase
+      .from('inventario_carpeta')
+      .delete()
+      .eq('id', itemEditando.id);
+    setGuardandoEdit(false);
+
+    if (error) {
+      if (error.code === '23503') {
+        mostrarAviso(
+          'err',
+          'Esta carta tiene historial de préstamos y no puede borrarse. Baja su stock a 0 con el botón "-".'
+        );
+      } else {
+        mostrarAviso('err', error.message);
+      }
+      return;
+    }
+
+    setItemEditando(null);
+    mostrarAviso('ok', `Carta "${itemEditando.nombre}" eliminada del inventario.`);
     cargarDatos();
   };
 
@@ -259,7 +377,7 @@ export default function AdminInventarioPage() {
                   </div>
                 </div>
 
-                <div className="flex items-center gap-2 shrink-0">
+                <div className="flex items-center gap-1.5 shrink-0">
                   <div className="text-right mr-1">
                     <p className="text-xs font-semibold">
                       {item.stock_disponible} / {item.stock_total}
@@ -267,16 +385,25 @@ export default function AdminInventarioPage() {
                     <p className="text-[10px] text-zinc-500">disp / total</p>
                   </div>
                   <button
+                    type="button"
                     onClick={() => ajustarStock(item, -1)}
                     className="w-7 h-7 rounded bg-zinc-800 hover:bg-zinc-700 text-sm font-bold"
                   >
                     -
                   </button>
                   <button
+                    type="button"
                     onClick={() => ajustarStock(item, 1)}
                     className="w-7 h-7 rounded bg-zinc-800 hover:bg-zinc-700 text-sm font-bold"
                   >
                     +
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => abrirModalEditar(item)}
+                    className="ml-1 px-2.5 h-7 rounded bg-zinc-800 hover:bg-indigo-600 border border-zinc-700 hover:border-indigo-500 text-[11px] font-medium text-zinc-200 transition"
+                  >
+                    Editar
                   </button>
                 </div>
               </div>
@@ -284,6 +411,140 @@ export default function AdminInventarioPage() {
           </div>
         )}
       </section>
+
+      {/* MODAL: EDITAR CARTA DEL INVENTARIO */}
+      {itemEditando && (
+        <div className="fixed inset-0 z-40 bg-black/75 flex items-end sm:items-center justify-center p-4">
+          <form
+            onSubmit={handleGuardarEdicion}
+            className="w-full max-w-md bg-zinc-900 border border-zinc-800 rounded-2xl p-5 space-y-4"
+          >
+            <div className="flex items-center gap-3">
+              {itemEditando.imagen_url && (
+                <img
+                  src={itemEditando.imagen_url}
+                  alt={itemEditando.nombre}
+                  className="w-10 h-14 object-cover rounded shrink-0"
+                />
+              )}
+              <div className="min-w-0">
+                <h3 className="font-bold text-sm truncate">Editar carta</h3>
+                <p className="text-xs text-zinc-400 truncate">{itemEditando.nombre}</p>
+              </div>
+            </div>
+
+            {/* Expansión / Rareza */}
+            <div className="space-y-1.5">
+              {cargandoSets ? (
+                <p className="text-xs text-zinc-400">Cargando expansiones de YGOProDeck...</p>
+              ) : cartaYgoEdit ? (
+                <RarezaSelector
+                  card={cartaYgoEdit}
+                  value={editRareza}
+                  onChange={setEditRareza}
+                />
+              ) : (
+                <div>
+                  <label className="block text-xs text-zinc-400 mb-1">
+                    Expansión y Rareza
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={editRareza}
+                    onChange={(e) => setEditRareza(e.target.value)}
+                    placeholder="Ej: RA01-EN008 (Secret Rare)"
+                    className="w-full rounded-lg bg-zinc-800 border border-zinc-700 px-3 py-2 text-sm"
+                  />
+                </div>
+              )}
+            </div>
+
+            {/* Propiedad */}
+            <div>
+              <label className="block text-xs text-zinc-400 mb-1">Propiedad</label>
+              <select
+                value={editPropiedad}
+                onChange={(e) => {
+                  const val = e.target.value as TipoPropiedad;
+                  setEditPropiedad(val);
+                  if (val === 'donada') setEditDuenoId('');
+                }}
+                className="w-full rounded-lg bg-zinc-800 border border-zinc-700 px-3 py-2 text-sm"
+              >
+                <option value="donada">Donada (del equipo)</option>
+                <option value="prestada_a_carpeta">Prestada por jugador</option>
+              </select>
+            </div>
+
+            {/* Dueño */}
+            {editPropiedad === 'prestada_a_carpeta' && (
+              <div>
+                <label className="block text-xs text-zinc-400 mb-1">Dueño de la carta</label>
+                <select
+                  required
+                  value={editDuenoId}
+                  onChange={(e) => setEditDuenoId(e.target.value)}
+                  className="w-full rounded-lg bg-zinc-800 border border-zinc-700 px-3 py-2 text-sm"
+                >
+                  <option value="">Selecciona jugador...</option>
+                  {perfiles.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.nombre}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
+
+            {/* Base */}
+            <div>
+              <label className="block text-xs text-zinc-400 mb-1">Base (opcional)</label>
+              <select
+                value={editBaseId}
+                onChange={(e) => setEditBaseId(e.target.value)}
+                className="w-full rounded-lg bg-zinc-800 border border-zinc-700 px-3 py-2 text-sm"
+              >
+                <option value="">Carta suelta (sin base)</option>
+                {bases.map((b) => (
+                  <option key={b.id} value={b.id}>
+                    {b.nombre}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            {/* Botones */}
+            <div className="flex gap-2 pt-1">
+              <button
+                type="submit"
+                disabled={guardandoEdit}
+                className="flex-1 bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-white text-sm font-medium py-2.5 rounded-lg"
+              >
+                {guardandoEdit ? 'Guardando...' : 'Guardar cambios'}
+              </button>
+              <button
+                type="button"
+                onClick={() => setItemEditando(null)}
+                className="px-4 bg-zinc-800 hover:bg-zinc-700 text-zinc-300 text-sm rounded-lg"
+              >
+                Cancelar
+              </button>
+            </div>
+
+            <div className="border-t border-zinc-800 pt-3">
+              <button
+                type="button"
+                disabled={guardandoEdit}
+                onClick={handleEliminarCarta}
+                className="w-full text-xs text-red-400 hover:text-red-300 hover:bg-red-950/40 py-2 rounded-lg transition"
+              >
+                Eliminar carta del inventario
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
     </main>
   );
 }
