@@ -151,11 +151,18 @@ export function CargaRapidaInventario({ bases, perfiles, onGuardado }: Props) {
       });
       await onGuardado();
     } catch (err: unknown) {
-      setAviso({
-        tipo: 'err',
-        texto: err instanceof Error ? err.message : 'Error al guardar el lote en inventario.',
-      });
-    } finally {
+        const supaErr = err as { code?: string; message?: string };
+        let texto = 'Error al guardar el lote en inventario.';
+
+        if (supaErr?.code === '23505') {
+          texto =
+            'Una de las cartas del lote ya existe en el inventario con esa misma rareza, dueño y base. Quítala de la cola y usa el botón "+" en la lista de abajo.';
+        } else if (supaErr?.message) {
+          texto = supaErr.message;
+        }
+
+        setAviso({ tipo: 'err', texto });
+      } finally {
       setGuardando(false);
     }
   };
