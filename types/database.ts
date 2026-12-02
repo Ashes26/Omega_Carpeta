@@ -33,6 +33,13 @@ export interface InventarioItem {
   tipo_propiedad: TipoPropiedad;
   dueno_id: string | null;
   base_id: string | null;
+  card_type?: string | null;
+  frame_type?: string | null;
+  race?: string | null;
+  attribute?: string | null;
+  level?: number | null;
+  typeline?: string[] | null;
+  card_desc?: string | null;
   updated_at: string;
   // Relaciones opcionales en consultas con join
   dueno?: { nombre: string } | null;
@@ -42,10 +49,17 @@ export interface InventarioItem {
 export interface YgoCard {
   id: number;
   name: string;
-  type: string;
+  type?: string;
+  frameType?: string;
+  desc?: string;
+  race?: string;
+  attribute?: string;
+  level?: number;
+  linkval?: number;
+  typeline?: string[];
   card_images: {
-    id: number;
-    image_url: string;
+    id?: number;
+    image_url?: string;
     image_url_small: string;
   }[];
   card_sets?: {
@@ -54,6 +68,7 @@ export interface YgoCard {
     set_rarity: string;
     set_rarity_code: string;
   }[];
+  
 }
 
 export type TipoPrestamo =

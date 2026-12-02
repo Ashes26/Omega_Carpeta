@@ -5,6 +5,7 @@ import { supabase } from '@/lib/supabase';
 import { Base, InventarioItem, Perfil, YgoCard } from '@/types/database';
 import { YgoCardSearch } from '@/components/YgoCardSearch';
 import { RarezaSelector } from '@/components/RarezaSelector';
+import { CardMetadata, extraerMetadatosYgo } from '@/lib/ygoMetadata';
 
 const MAX_POR_LOTE = 10;
 
@@ -22,6 +23,7 @@ interface ItemCola {
   dueno_nombre: string | null;
   base_id: string | null;
   base_nombre: string | null;
+  meta: CardMetadata;
 }
 
 interface Props {
@@ -104,6 +106,7 @@ export function CargaRapidaInventario({ bases, perfiles, onGuardado }: Props) {
           dueno_nombre: duenoSel?.nombre ?? null,
           base_id: baseSel?.id ?? null,
           base_nombre: baseSel?.nombre ?? null,
+          meta: extraerMetadatosYgo(carta),
         },
       ]);
     }
@@ -136,6 +139,7 @@ export function CargaRapidaInventario({ bases, perfiles, onGuardado }: Props) {
         tipo_propiedad: item.tipo_propiedad,
         dueno_id: item.dueno_id,
         base_id: item.base_id,
+        ...item.meta,
       }));
 
       const { error } = await supabase.from('inventario_carpeta').insert(filas);

@@ -6,6 +6,13 @@ import { supabase } from '@/lib/supabase';
 import { useAuth } from '@/context/AuthContext';
 import { Base, InventarioItem } from '@/types/database';
 import { subirEvidencia } from '@/lib/uploadEvidencia';
+import { FiltrosCatalogoModal } from '@/components/FiltrosCatalogoModal';
+import {
+  contarFiltrosActivos,
+  FILTROS_INICIALES,
+  filtrarInventario,
+  FiltrosCatalogo,
+} from '@/lib/ygoMetadata';
 
 export default function CatalogoPage() {
   const { user, loading } = useAuth();
@@ -30,6 +37,9 @@ export default function CatalogoPage() {
   // Modal: pedir base (completa o parcial)
   const [baseModal, setBaseModal] = useState<Base | null>(null);
   const [seleccionBase, setSeleccionBase] = useState<Record<string, number>>({});
+
+  const [filtros, setFiltros] = useState<FiltrosCatalogo>(FILTROS_INICIALES);
+  const [mostrarFiltros, setMostrarFiltros] = useState(false);
 
   const cargarCatalogo = useCallback(async () => {
     const [resInv, resBases] = await Promise.all([
@@ -207,18 +217,20 @@ export default function CatalogoPage() {
     }
   };
 
-  const cartasFiltradas = useMemo(() => {
-    const q = busqueda.trim().toLowerCase();
-    return inventario.filter((item) => {
-      if (soloDisponibles && item.stock_disponible <= 0) return false;
-      if (!q) return true;
-      return (
-        item.nombre.toLowerCase().includes(q) ||
-        item.set_code_rareza.toLowerCase().includes(q) ||
-        (item.base?.nombre ?? '').toLowerCase().includes(q)
-      );
-    });
-  }, [inventario, busqueda, soloDisponibles]);
+  const racesDisponibles = useMemo(() => {
+    const set = new Set<string>();
+    for (const item of inventario) {
+      if (item.card_type === 'Monster' && item.race) set.add(item.race);
+    }
+    return Array.from(set).sort();
+  }, [inventario]);
+
+  const filtrosActivos = useMemo(() => contarFiltrosActivos(filtros), [filtros]);
+
+  const cartasFiltradas = useMemo(
+    () => filtrarInventario(inventario, busqueda, soloDisponibles, filtros),
+    [inventario, busqueda, soloDisponibles, filtros]
+  );
 
   if (loading || !user) {
     return <div className="p-8 text-center text-sm text-zinc-400">Cargando carpeta...</div>;
@@ -261,23 +273,53 @@ export default function CatalogoPage() {
       {/* VISTA: CARTAS */}
       {tab === 'cartas' && (
         <>
-          <div className="flex flex-col sm:flex-row gap-2">
-            <input
-              type="text"
-              value={busqueda}
-              onChange={(e) => setBusqueda(e.target.value)}
-              placeholder="Buscar carta, rareza o base..."
-              className="flex-1 rounded-lg bg-zinc-900 border border-zinc-800 px-3 py-2 text-sm focus:outline-none focus:border-indigo-500"
-            />
-            <label className="flex items-center gap-2 text-xs text-zinc-400 px-2">
+        <div className="space-y-2">
+            <div className="flex gap-2">
               <input
-                type="checkbox"
-                checked={soloDisponibles}
-                onChange={(e) => setSoloDisponibles(e.target.checked)}
-                className="rounded bg-zinc-800 border-zinc-700"
+                type="text"
+                value={busqueda}
+                onChange={(e) => setBusqueda(e.target.value)}
+                placeholder={
+                  filtros.buscarEnTexto
+                    ? 'Buscar por nombre, efecto, rareza o base...'
+                    : 'Buscar carta, rareza o base...'
+                }
+                className="flex-1 rounded-lg bg-zinc-900 border border-zinc-800 px-3 py-2 text-sm focus:outline-none focus:border-indigo-500"
               />
-              Solo disponibles
-            </label>
+              <button
+                type="button"
+                onClick={() => setMostrarFiltros(true)}
+                className={`shrink-0 px-3 py-2 rounded-lg text-xs font-semibold border transition ${
+                  filtrosActivos > 0
+                    ? 'bg-indigo-600 border-indigo-500 text-white'
+                    : 'bg-zinc-900 border-zinc-800 text-zinc-200 hover:bg-zinc-800'
+                }`}
+              >
+                Filtros{filtrosActivos > 0 ? ` (${filtrosActivos})` : ''}
+              </button>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-2 px-1">
+              <label className="flex items-center gap-2 text-xs text-zinc-400">
+                <input
+                  type="checkbox"
+                  checked={soloDisponibles}
+                  onChange={(e) => setSoloDisponibles(e.target.checked)}
+                  className="rounded bg-zinc-800 border-zinc-700"
+                />
+                Solo disponibles
+              </label>
+
+              {filtrosActivos > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setFiltros(FILTROS_INICIALES)}
+                  className="text-[11px] text-indigo-400 hover:text-indigo-300"
+                >
+                  Limpiar filtros ({cartasFiltradas.length} resultados)
+                </button>
+              )}
+            </div>
           </div>
 
           {cartasFiltradas.length === 0 ? (
@@ -650,6 +692,14 @@ export default function CatalogoPage() {
           </form>
         </div>
       )}
+      <FiltrosCatalogoModal
+        abierto={mostrarFiltros}
+        filtros={filtros}
+        racesDisponibles={racesDisponibles}
+        totalResultados={cartasFiltradas.length}
+        onChange={setFiltros}
+        onCerrar={() => setMostrarFiltros(false)}
+      />
     </main>
   );
 }

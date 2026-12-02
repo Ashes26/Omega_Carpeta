@@ -7,6 +7,7 @@ import { useAuth } from '@/context/AuthContext';
 import { Base, InventarioItem, Perfil, TipoPropiedad, YgoCard } from '@/types/database';
 import { CargaRapidaInventario } from '@/components/CargaRapidaInventario';
 import { RarezaSelector } from '@/components/RarezaSelector';
+import { extraerMetadatosYgo } from '@/lib/ygoMetadata';
 
 export default function AdminInventarioPage() {
   const { user, esAdmin, loading } = useAuth();
@@ -34,6 +35,8 @@ export default function AdminInventarioPage() {
   const [editDuenoId, setEditDuenoId] = useState('');
   const [editBaseId, setEditBaseId] = useState('');
   const [guardandoEdit, setGuardandoEdit] = useState(false);
+
+  const [sincronizandoMeta, setSincronizandoMeta] = useState(false);
 
   const cargarDatos = useCallback(async () => {
     const [resPerfiles, resBases, resInv] = await Promise.all([
@@ -223,6 +226,58 @@ export default function AdminInventarioPage() {
     mostrarAviso('ok', `Carta "${itemEditando.nombre}" eliminada del inventario.`);
     cargarDatos();
   };
+  
+  const sincronizarMetadatosExistentes = async () => {
+    const pendientes = inventario.filter((i) => !i.card_type && i.card_id);
+    if (pendientes.length === 0) {
+      mostrarAviso('ok', 'Todas las cartas del inventario ya tienen sus metadatos completos.');
+      return;
+    }
+
+    setSincronizandoMeta(true);
+    try {
+      const idsUnicos = Array.from(new Set(pendientes.map((i) => i.card_id)));
+      const mapaCards = new Map<number, YgoCard>();
+
+      for (let i = 0; i < idsUnicos.length; i += 40) {
+        const lote = idsUnicos.slice(i, i + 40);
+        const res = await fetch(
+          `https://db.ygoprodeck.com/api/v7/cardinfo.php?id=${lote.join(',')}`
+        );
+        if (!res.ok) continue;
+        const json = await res.json();
+        for (const card of (json.data ?? []) as YgoCard[]) {
+          mapaCards.set(card.id, card);
+          for (const img of card.card_images ?? []) {
+            if (img.id) mapaCards.set(img.id, card);
+          }
+        }
+      }
+
+      let actualizadas = 0;
+      for (const cardId of idsUnicos) {
+        const card = mapaCards.get(cardId);
+        if (!card) continue;
+        const meta = extraerMetadatosYgo(card);
+        const { error } = await supabase
+          .from('inventario_carpeta')
+          .update(meta)
+          .eq('card_id', cardId)
+          .is('card_type', null);
+        if (!error) actualizadas++;
+      }
+
+      mostrarAviso('ok', `Metadatos sincronizados para ${actualizadas} cartas.`);
+      await cargarDatos();
+    } catch (err: unknown) {
+      mostrarAviso(
+        'err',
+        err instanceof Error ? err.message : 'Error al sincronizar metadatos.'
+      );
+    } finally {
+      setSincronizandoMeta(false);
+    }
+  };
 
   if (loading || !esAdmin) {
     return <div className="p-6 text-center text-sm text-zinc-400">Verificando permisos...</div>;
@@ -237,17 +292,23 @@ export default function AdminInventarioPage() {
 
   return (
     <main className="max-w-4xl mx-auto p-4 space-y-6 pb-16">
-      <div className="flex items-center justify-between">
-        <div>
-          <h1 className="text-lg font-bold">Gestión de Carpeta</h1>
-          <p className="text-xs text-zinc-400">Carga cartas sueltas o agrúpalas en bases</p>
-        </div>
-        <button
-          onClick={() => setMostrarFormBase(!mostrarFormBase)}
-          className="text-xs bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 px-3 py-2 rounded-lg transition"
-        >
-          {mostrarFormBase ? 'Cerrar' : '+ Nueva Base'}
-        </button>
+      <div className="flex items-center gap-2">
+          {inventario.some((i) => !i.card_type && i.card_id) && (
+            <button
+              type="button"
+              disabled={sincronizandoMeta}
+              onClick={sincronizarMetadatosExistentes}
+              className="text-xs bg-indigo-950 hover:bg-indigo-900 border border-indigo-700 text-indigo-200 disabled:opacity-50 px-3 py-2 rounded-lg transition"
+            >
+              {sincronizandoMeta ? 'Sincronizando...' : 'Sincronizar filtros'}
+            </button>
+          )}
+          <button
+            onClick={() => setMostrarFormBase(!mostrarFormBase)}
+            className="text-xs bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 px-3 py-2 rounded-lg transition"
+          >
+            {mostrarFormBase ? 'Cerrar' : '+ Nueva Base'}
+          </button>
       </div>
 
       {mensaje && (
