@@ -4,6 +4,7 @@ import {
   CategoriaCarta,
   FILTROS_INICIALES,
   FiltrosCatalogo,
+  FiltroBanlistTcg,
 } from '@/lib/ygoMetadata';
 
 const ATRIBUTOS = ['DARK', 'LIGHT', 'EARTH', 'WATER', 'FIRE', 'WIND', 'DIVINE'];
@@ -46,6 +47,9 @@ export function FiltrosCatalogoModal({
     onChange({
       ...FILTROS_INICIALES,
       buscarEnTexto: filtros.buscarEnTexto,
+      banlistTcg: filtros.banlistTcg,
+      soloGenesys: filtros.soloGenesys,
+      maxPuntosGenesys: filtros.maxPuntosGenesys,
       categoria,
     });
   };
@@ -305,6 +309,91 @@ export function FiltrosCatalogoModal({
               </div>
             </div>
           )}
+          {/* FORMATO: BANLIST TCG Y GENESYS */}
+          <div className="border-t border-zinc-800 pt-4 space-y-3">
+            <p className="text-xs font-semibold text-zinc-200">Formato y Banlist</p>
+
+            {/* Banlist TCG */}
+            <div>
+              <p className="text-[11px] text-zinc-400 mb-1.5">Banlist TCG</p>
+              <div className="flex flex-wrap gap-1.5">
+                {(
+                  [
+                    ['all', 'Todas'],
+                    ['Unlimited', 'Libres (3)'],
+                    ['Limited', 'Limitadas (1)'],
+                    ['Semi-Limited', 'Semi (2)'],
+                    ['Forbidden', 'Baneadas (0)'],
+                  ] as [FiltroBanlistTcg, string][]
+                ).map(([val, label]) => (
+                  <button
+                    key={val}
+                    type="button"
+                    onClick={() => onChange({ ...filtros, banlistTcg: val })}
+                    className={`px-2.5 py-1 text-[11px] font-medium rounded-lg border transition ${
+                      filtros.banlistTcg === val
+                        ? 'bg-indigo-600 border-indigo-500 text-white'
+                        : 'bg-zinc-800 border-zinc-700 text-zinc-300 hover:bg-zinc-700'
+                    }`}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {/* Solo legales en Genesys */}
+            <label className="flex items-center justify-between bg-zinc-800/50 border border-zinc-800 rounded-xl px-3 py-2 cursor-pointer">
+              <div>
+                <p className="text-xs font-medium text-zinc-200">Solo legales en Genesys</p>
+                <p className="text-[10px] text-zinc-400">
+                  Oculta Links, Péndulos y cartas excluidas del formato
+                </p>
+              </div>
+              <input
+                type="checkbox"
+                checked={filtros.soloGenesys}
+                onChange={(e) =>
+                  onChange({
+                    ...filtros,
+                    soloGenesys: e.target.checked,
+                    maxPuntosGenesys: e.target.checked ? filtros.maxPuntosGenesys : null,
+                  })
+                }
+                className="rounded accent-sky-500"
+              />
+            </label>
+
+            {/* Tope de puntos Genesys */}
+            <div>
+              <p className="text-[11px] text-zinc-400 mb-1.5">Puntos máximos en Genesys</p>
+              <div className="flex flex-wrap gap-1.5">
+                {[0, 10, 25, 50].map((pts) => {
+                  const activo = filtros.maxPuntosGenesys === pts;
+                  return (
+                    <button
+                      key={pts}
+                      type="button"
+                      onClick={() =>
+                        onChange({
+                          ...filtros,
+                          soloGenesys: activo ? filtros.soloGenesys : true,
+                          maxPuntosGenesys: activo ? null : pts,
+                        })
+                      }
+                      className={`px-2.5 py-1 text-[11px] font-medium rounded-lg border transition ${
+                        activo
+                          ? 'bg-sky-600 border-sky-500 text-white'
+                          : 'bg-zinc-800 border-zinc-700 text-zinc-300 hover:bg-zinc-700'
+                      }`}
+                    >
+                      {pts === 0 ? '0 pts' : `≤ ${pts} pts`}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          </div>
         </div>
 
         {/* Botón final con contador en vivo */}

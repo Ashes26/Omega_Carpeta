@@ -41,9 +41,10 @@ export interface InventarioItem {
   typeline?: string[] | null;
   card_desc?: string | null;
   updated_at: string;
-  // Relaciones opcionales en consultas con join
   dueno?: { nombre: string } | null;
   base?: { nombre: string } | null;
+  banlist_tcg?: string | null;
+  genesys_points?: number | null;
 }
 
 export interface YgoCard {
@@ -68,7 +69,14 @@ export interface YgoCard {
     set_rarity: string;
     set_rarity_code: string;
   }[];
-  
+  banlist_info?: {
+    ban_tcg?: 'Forbidden' | 'Limited' | 'Semi-Limited' | string;
+    ban_ocg?: string;
+  };
+  misc_info?: Array<{
+    genesys_points?: number;
+    genesys_ocg_points?: number;
+  }>;
 }
 
 export type TipoPrestamo =

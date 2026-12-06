@@ -5,7 +5,7 @@ import { supabase } from '@/lib/supabase';
 import { Base, InventarioItem, Perfil, YgoCard } from '@/types/database';
 import { YgoCardSearch } from '@/components/YgoCardSearch';
 import { RarezaSelector } from '@/components/RarezaSelector';
-import { CardMetadata, extraerMetadatosYgo } from '@/lib/ygoMetadata';
+import { CardMetadata, consultarPuntosGenesys, evaluarEstadoCarpeta, extraerMetadatosYgo } from '@/lib/ygoMetadata';
 
 const MAX_POR_LOTE = 10;
 
@@ -34,6 +34,8 @@ interface Props {
 
 export function CargaRapidaInventario({ bases, perfiles, onGuardado }: Props) {
   const [carta, setCarta] = useState<YgoCard | null>(null);
+  const [genesysPts, setGenesysPts] = useState<number | null>(null);
+  const [cargandoGenesys, setCargandoGenesys] = useState(false);
   const [rareza, setRareza] = useState('Sin especificar');
   const [cantidad, setCantidad] = useState(1);
 
@@ -106,7 +108,7 @@ export function CargaRapidaInventario({ bases, perfiles, onGuardado }: Props) {
           dueno_nombre: duenoSel?.nombre ?? null,
           base_id: baseSel?.id ?? null,
           base_nombre: baseSel?.nombre ?? null,
-          meta: extraerMetadatosYgo(carta),
+          meta: extraerMetadatosYgo(carta, genesysPts),
         },
       ]);
     }
@@ -201,11 +203,16 @@ export function CargaRapidaInventario({ bases, perfiles, onGuardado }: Props) {
       <div>
         <label className="block text-xs text-zinc-400 mb-1">1. Buscar carta (YGOProDeck)</label>
         <YgoCardSearch
-          onSelect={(c) => {
+          onSelect={async (c) => {
             setCarta(c);
             setRareza('Sin especificar');
             setCantidad(1);
             setAviso(null);
+            setGenesysPts(null);
+            setCargandoGenesys(true);
+            const pts = await consultarPuntosGenesys(c);
+            setGenesysPts(pts);
+            setCargandoGenesys(false);
           }}
         />
       </div>
@@ -235,7 +242,64 @@ export function CargaRapidaInventario({ bases, perfiles, onGuardado }: Props) {
               Limpiar
             </button>
           </div>
+          {/* Estado Banlist TCG + Genesys */}
+          {(() => {
+            const banTcg = carta.banlist_info?.ban_tcg ?? null;
+            const estado = cargandoGenesys
+              ? 'ok'
+              : evaluarEstadoCarpeta(banTcg, genesysPts);
 
+            return (
+              <div className="space-y-2">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {banTcg === 'Forbidden' && (
+                    <span className="text-[10px] font-semibold px-2 py-0.5 rounded bg-red-950 text-red-300 border border-red-800">
+                      TCG: Baneada (0)
+                    </span>
+                  )}
+                  {banTcg === 'Limited' && (
+                    <span className="text-[10px] font-semibold px-2 py-0.5 rounded bg-orange-950 text-orange-300 border border-orange-800">
+                      TCG: Limitada (1)
+                    </span>
+                  )}
+                  {banTcg === 'Semi-Limited' && (
+                    <span className="text-[10px] font-semibold px-2 py-0.5 rounded bg-amber-950 text-amber-300 border border-amber-800">
+                      TCG: Semi (2)
+                    </span>
+                  )}
+                  {cargandoGenesys ? (
+                    <span className="text-[10px] px-2 py-0.5 rounded bg-zinc-800 text-zinc-400">
+                      Consultando Genesys...
+                    </span>
+                  ) : genesysPts === null ? (
+                    <span className="text-[10px] px-2 py-0.5 rounded bg-zinc-800 text-zinc-400 border border-zinc-700">
+                      Genesys: Ilegal
+                    </span>
+                  ) : (
+                    <span className="text-[10px] font-semibold px-2 py-0.5 rounded bg-sky-950 text-sky-300 border border-sky-800">
+                      Genesys: {genesysPts} pts
+                    </span>
+                  )}
+                </div>
+
+                {estado === 'sacar' && (
+                  <div className="text-xs p-2.5 rounded-lg bg-red-950/70 border border-red-800 text-red-200">
+                    <strong>Atención:</strong> Esta carta está <strong>baneada en TCG</strong>{' '}
+                    {genesysPts === null
+                      ? 'y es ilegal en Genesys.'
+                      : `y cuesta ${genesysPts} pts en Genesys.`}{' '}
+                    ¿Seguro que quieres subirla a la carpeta?
+                  </div>
+                )}
+
+                {estado === 'solo_genesys' && (
+                  <div className="text-xs p-2.5 rounded-lg bg-amber-950/60 border border-amber-800 text-amber-200">
+                    Baneada en TCG, pero jugable en <strong>Genesys ({genesysPts} pts)</strong>.
+                  </div>
+                )}
+              </div>
+            );
+          })()}
           <RarezaSelector card={carta} value={rareza} onChange={setRareza} />
 
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">

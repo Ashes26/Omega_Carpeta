@@ -7,7 +7,11 @@ import { useAuth } from '@/context/AuthContext';
 import { Base, InventarioItem, Perfil, TipoPropiedad, YgoCard } from '@/types/database';
 import { CargaRapidaInventario } from '@/components/CargaRapidaInventario';
 import { RarezaSelector } from '@/components/RarezaSelector';
-import { extraerMetadatosYgo } from '@/lib/ygoMetadata';
+import {
+  esIlegalEnGenesys,
+  evaluarEstadoCarpeta,
+  extraerMetadatosYgo,
+} from '@/lib/ygoMetadata';
 
 export default function AdminInventarioPage() {
   const { user, esAdmin, loading } = useAuth();
@@ -36,7 +40,9 @@ export default function AdminInventarioPage() {
   const [editBaseId, setEditBaseId] = useState('');
   const [guardandoEdit, setGuardandoEdit] = useState(false);
 
-  const [sincronizandoMeta, setSincronizandoMeta] = useState(false);
+  // Estado sincronización Banlist TCG + Genesys
+  const [progresoSync, setProgresoSync] = useState<string | null>(null);
+  const [soloParaSacar, setSoloParaSacar] = useState(false);
 
   const cargarDatos = useCallback(async () => {
     const [resPerfiles, resBases, resInv] = await Promise.all([
@@ -51,6 +57,9 @@ export default function AdminInventarioPage() {
     if (resPerfiles.data) setPerfiles(resPerfiles.data as Perfil[]);
     if (resBases.data) setBases(resBases.data as Base[]);
     if (resInv.data) setInventario(resInv.data as InventarioItem[]);
+    if (resInv.error) {
+      setMensaje({ tipo: 'err', texto: `Error al cargar inventario: ${resInv.error.message}` });
+    }
   }, []);
 
   useEffect(() => {
@@ -60,6 +69,16 @@ export default function AdminInventarioPage() {
       else cargarDatos();
     }
   }, [loading, user, esAdmin, router, cargarDatos]);
+  
+  useEffect(() => {
+    if (soloParaSacar && !inventario.some(
+      (item) =>
+        item.stock_total > 0 &&
+        evaluarEstadoCarpeta(item.banlist_tcg, item.genesys_points) === 'sacar'
+    )) {
+      setSoloParaSacar(false);
+    }
+  }, [inventario, soloParaSacar]);
 
   const mostrarAviso = (tipo: 'ok' | 'err', texto: string) => {
     setMensaje({ tipo, texto });
@@ -117,7 +136,22 @@ export default function AdminInventarioPage() {
       mostrarAviso('err', error.message);
       return;
     }
-    cargarDatos();
+    const actualizado = inventario.map((i) =>
+      i.id === item.id
+        ? { ...i, stock_total: nuevoTotal, stock_disponible: nuevoDisponible }
+        : i
+    );
+    setInventario(actualizado);
+    const quedanParaSacar = actualizado.some(
+      (i) =>
+        i.stock_total > 0 &&
+        evaluarEstadoCarpeta(i.banlist_tcg, i.genesys_points) === 'sacar'
+    );
+    if (!quedanParaSacar) {
+      setSoloParaSacar(false);
+    }
+
+    await cargarDatos();
   };
 
   const abrirModalEditar = async (item: InventarioItem) => {
@@ -182,9 +216,20 @@ export default function AdminInventarioPage() {
       return;
     }
 
+    const restante = inventario.filter((i) => i.id !== itemEditando.id);
+    setInventario(restante);
+    const quedanParaSacar = restante.some(
+      (i) =>
+        i.stock_total > 0 &&
+        evaluarEstadoCarpeta(i.banlist_tcg, i.genesys_points) === 'sacar'
+    );
+    if (!quedanParaSacar) {
+      setSoloParaSacar(false);
+    }
+
     setItemEditando(null);
-    mostrarAviso('ok', `Carta "${itemEditando.nombre}" actualizada correctamente.`);
-    cargarDatos();
+    mostrarAviso('ok', `Carta "${itemEditando.nombre}" eliminada del inventario.`);
+    await cargarDatos();
   };
 
   const handleEliminarCarta = async () => {
@@ -226,56 +271,95 @@ export default function AdminInventarioPage() {
     mostrarAviso('ok', `Carta "${itemEditando.nombre}" eliminada del inventario.`);
     cargarDatos();
   };
-  
-  const sincronizarMetadatosExistentes = async () => {
-    const pendientes = inventario.filter((i) => !i.card_type && i.card_id);
-    if (pendientes.length === 0) {
-      mostrarAviso('ok', 'Todas las cartas del inventario ya tienen sus metadatos completos.');
-      return;
-    }
 
-    setSincronizandoMeta(true);
+  const esperar = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+  const sincronizarBanlistYGenesys = async () => {
+    const conId = inventario.filter((i) => i.card_id);
+    if (conId.length === 0) return;
+
+    const idsUnicos = Array.from(new Set(conId.map((i) => i.card_id)));
+    const totalLotes = Math.ceil(idsUnicos.length / 40);
+    setProgresoSync(`0/${totalLotes}`);
+
     try {
-      const idsUnicos = Array.from(new Set(pendientes.map((i) => i.card_id)));
       const mapaCards = new Map<number, YgoCard>();
+      const mapaGenesys = new Map<number, number>();
 
       for (let i = 0; i < idsUnicos.length; i += 40) {
+        const numLote = Math.floor(i / 40) + 1;
+        setProgresoSync(`${numLote}/${totalLotes}`);
         const lote = idsUnicos.slice(i, i + 40);
-        const res = await fetch(
+
+        // 1) Consulta normal: metadatos + Banlist TCG
+        const resNormal = await fetch(
           `https://db.ygoprodeck.com/api/v7/cardinfo.php?id=${lote.join(',')}`
         );
-        if (!res.ok) continue;
-        const json = await res.json();
-        for (const card of (json.data ?? []) as YgoCard[]) {
-          mapaCards.set(card.id, card);
-          for (const img of card.card_images ?? []) {
-            if (img.id) mapaCards.set(img.id, card);
+        if (resNormal.ok) {
+          const json = await resNormal.json();
+          for (const card of (json.data ?? []) as YgoCard[]) {
+            mapaCards.set(card.id, card);
+            for (const img of card.card_images ?? []) {
+              if (img.id) mapaCards.set(img.id, card);
+            }
           }
+        }
+
+        await esperar(200);
+
+        // 2) Consulta Genesys solo para cartas que NO sean Link ni Péndulo
+        const loteGenesys = lote.filter((id) => {
+          const c = mapaCards.get(id);
+          return c && !esIlegalEnGenesys(c);
+        });
+
+        if (loteGenesys.length > 0) {
+          const resGen = await fetch(
+            `https://db.ygoprodeck.com/api/v7/cardinfo.php?id=${loteGenesys.join(',')}&format=genesys&misc=yes`
+          );
+          if (resGen.ok) {
+            const jsonGen = await resGen.json();
+            for (const card of (jsonGen.data ?? []) as YgoCard[]) {
+              const pts = card.misc_info?.[0]?.genesys_points;
+              const valor = typeof pts === 'number' ? pts : 0;
+              mapaGenesys.set(card.id, valor);
+              for (const img of card.card_images ?? []) {
+                if (img.id) mapaGenesys.set(img.id, valor);
+              }
+            }
+          }
+          await esperar(200);
         }
       }
 
+      // 3) Actualizar Supabase por cada card_id único
       let actualizadas = 0;
       for (const cardId of idsUnicos) {
         const card = mapaCards.get(cardId);
         if (!card) continue;
-        const meta = extraerMetadatosYgo(card);
+        const ptsGenesys = mapaGenesys.has(cardId) ? mapaGenesys.get(cardId)! : null;
+        const meta = extraerMetadatosYgo(card, ptsGenesys);
+
         const { error } = await supabase
           .from('inventario_carpeta')
           .update(meta)
-          .eq('card_id', cardId)
-          .is('card_type', null);
+          .eq('card_id', cardId);
+
         if (!error) actualizadas++;
       }
 
-      mostrarAviso('ok', `Metadatos sincronizados para ${actualizadas} cartas.`);
+      mostrarAviso(
+        'ok',
+        `Banlist TCG y puntos Genesys actualizados para ${actualizadas} cartas.`
+      );
       await cargarDatos();
     } catch (err: unknown) {
       mostrarAviso(
         'err',
-        err instanceof Error ? err.message : 'Error al sincronizar metadatos.'
+        err instanceof Error ? err.message : 'Error al sincronizar banlist y Genesys.'
       );
     } finally {
-      setSincronizandoMeta(false);
+      setProgresoSync(null);
     }
   };
 
@@ -283,32 +367,57 @@ export default function AdminInventarioPage() {
     return <div className="p-6 text-center text-sm text-zinc-400">Verificando permisos...</div>;
   }
 
-  const inventarioFiltrado = inventario.filter(
+  const cartasParaSacar = inventario.filter(
     (item) =>
-      item.nombre.toLowerCase().includes(filtro.toLowerCase()) ||
-      (item.base?.nombre ?? '').toLowerCase().includes(filtro.toLowerCase()) ||
-      item.set_code_rareza.toLowerCase().includes(filtro.toLowerCase())
+      item.stock_total > 0 &&
+      evaluarEstadoCarpeta(item.banlist_tcg, item.genesys_points) === 'sacar'
   );
+
+  const filtroSacarActivo = soloParaSacar && cartasParaSacar.length > 0;
+  const q = filtro.trim().toLowerCase();
+
+  const inventarioFiltrado = inventario.filter((item) => {
+    if (filtroSacarActivo) {
+      if (
+        item.stock_total <= 0 ||
+        evaluarEstadoCarpeta(item.banlist_tcg, item.genesys_points) !== 'sacar'
+      ) {
+        return false;
+      }
+    }
+    if (!q) return true;
+    return (
+      item.nombre.toLowerCase().includes(q) ||
+      (item.base?.nombre ?? '').toLowerCase().includes(q) ||
+      item.set_code_rareza.toLowerCase().includes(q)
+    );
+  });
 
   return (
     <main className="max-w-4xl mx-auto p-4 space-y-6 pb-16">
-      <div className="flex items-center gap-2">
-          {inventario.some((i) => !i.card_type && i.card_id) && (
-            <button
-              type="button"
-              disabled={sincronizandoMeta}
-              onClick={sincronizarMetadatosExistentes}
-              className="text-xs bg-indigo-950 hover:bg-indigo-900 border border-indigo-700 text-indigo-200 disabled:opacity-50 px-3 py-2 rounded-lg transition"
-            >
-              {sincronizandoMeta ? 'Sincronizando...' : 'Sincronizar filtros'}
-            </button>
-          )}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div>
+          <h1 className="text-lg font-bold">Gestión de Carpeta</h1>
+          <p className="text-xs text-zinc-400">Carga cartas sueltas o agrúpalas en bases</p>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            disabled={progresoSync !== null}
+            onClick={sincronizarBanlistYGenesys}
+            className="text-xs bg-indigo-950 hover:bg-indigo-900 border border-indigo-700 text-indigo-200 disabled:opacity-50 px-3 py-2 rounded-lg transition"
+          >
+            {progresoSync
+              ? `Sincronizando (${progresoSync})...`
+              : 'Actualizar Banlist / Genesys'}
+          </button>
           <button
             onClick={() => setMostrarFormBase(!mostrarFormBase)}
             className="text-xs bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 px-3 py-2 rounded-lg transition"
           >
             {mostrarFormBase ? 'Cerrar' : '+ Nueva Base'}
           </button>
+        </div>
       </div>
 
       {mensaje && (
@@ -320,6 +429,29 @@ export default function AdminInventarioPage() {
           }`}
         >
           {mensaje.texto}
+        </div>
+      )}
+
+      {cartasParaSacar.length > 0 && (
+        <div className="bg-red-950/50 border border-red-800/80 rounded-xl p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+          <div>
+            <p className="text-xs font-bold text-red-200">
+              {cartasParaSacar.length}{' '}
+              {cartasParaSacar.length === 1
+                ? 'carta baneada en TCG sin uso en Genesys'
+                : 'cartas baneadas en TCG sin uso en Genesys'}
+            </p>
+            <p className="text-[11px] text-red-300/80">
+              Están prohibidas en TCG y son ilegales o cuestan 50+ pts en Genesys. Considera sacarlas de la carpeta.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => setSoloParaSacar(!soloParaSacar)}
+            className="shrink-0 text-xs font-semibold px-3 py-1.5 rounded-lg bg-red-900 hover:bg-red-800 text-red-100 transition"
+          >
+            {filtroSacarActivo ? 'Ver todo el inventario' : 'Ver solo estas'}
+          </button>
         </div>
       )}
 
@@ -389,9 +521,20 @@ export default function AdminInventarioPage() {
       {/* LISTA ACTUAL DEL INVENTARIO */}
       <section className="space-y-3">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-          <h2 className="text-sm font-semibold">
-            Inventario actual ({inventarioFiltrado.length})
-          </h2>
+          <div className="flex flex-wrap items-center gap-2">
+            <h2 className="text-sm font-semibold">
+              Inventario actual ({inventarioFiltrado.length})
+            </h2>
+            {(soloParaSacar || filtroSacarActivo) && (
+              <button
+                type="button"
+                onClick={() => setSoloParaSacar(false)}
+                className="text-[11px] font-medium px-2 py-0.5 rounded-full bg-red-950 text-red-200 border border-red-800 hover:bg-red-900 transition"
+              >
+                Solo baneadas ✕
+              </button>
+            )}
+          </div>
           <input
             type="text"
             value={filtro}
@@ -402,9 +545,21 @@ export default function AdminInventarioPage() {
         </div>
 
         {inventarioFiltrado.length === 0 ? (
-          <p className="text-xs text-zinc-500 bg-zinc-900 border border-zinc-800 rounded-xl p-6 text-center">
-            Aún no hay cartas cargadas que coincidan con el filtro.
-          </p>
+          <div className="text-xs text-zinc-500 bg-zinc-900 border border-zinc-800 rounded-xl p-6 text-center space-y-2.5">
+            <p>Aún no hay cartas cargadas que coincidan con el filtro.</p>
+            {(soloParaSacar || q) && (
+              <button
+                type="button"
+                onClick={() => {
+                  setSoloParaSacar(false);
+                  setFiltro('');
+                }}
+                className="text-xs font-medium text-indigo-400 hover:text-indigo-300 underline"
+              >
+                Mostrar todo el inventario
+              </button>
+            )}
+          </div>
         ) : (
           <div className="space-y-2">
             {inventarioFiltrado.map((item) => (
@@ -434,6 +589,28 @@ export default function AdminInventarioPage() {
                           Dueño: {item.dueno?.nombre ?? 'Jugador'}
                         </span>
                       )}
+                      {item.banlist_tcg === 'Forbidden' && (
+                        <span className="text-[10px] bg-red-950 text-red-300 border border-red-800 px-1.5 py-0.5 rounded font-semibold">
+                          TCG: 0
+                        </span>
+                      )}
+                      {item.banlist_tcg === 'Limited' && (
+                        <span className="text-[10px] bg-orange-950 text-orange-300 border border-orange-800 px-1.5 py-0.5 rounded font-semibold">
+                          TCG: 1
+                        </span>
+                      )}
+                      {item.banlist_tcg === 'Semi-Limited' && (
+                        <span className="text-[10px] bg-amber-950 text-amber-300 border border-amber-800 px-1.5 py-0.5 rounded font-semibold">
+                          TCG: 2
+                        </span>
+                      )}
+                      {item.genesys_points !== null &&
+                        item.genesys_points !== undefined &&
+                        item.genesys_points > 0 && (
+                          <span className="text-[10px] bg-sky-950 text-sky-300 border border-sky-800 px-1.5 py-0.5 rounded font-semibold">
+                            Genesys: {item.genesys_points} pts
+                          </span>
+                        )}
                     </div>
                   </div>
                 </div>

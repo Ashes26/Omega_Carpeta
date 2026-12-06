@@ -1,6 +1,14 @@
 import { InventarioItem, YgoCard } from '@/types/database';
 
 export type CategoriaCarta = 'all' | 'Monster' | 'Spell' | 'Trap';
+export type FiltroBanlistTcg =
+  | 'all'
+  | 'Unlimited'
+  | 'Limited'
+  | 'Semi-Limited'
+  | 'Forbidden';
+
+export const UMBRAL_PUNTOS_GENESYS_ALTO = 50;
 
 export interface FiltrosCatalogo {
   categoria: CategoriaCarta;
@@ -11,6 +19,9 @@ export interface FiltrosCatalogo {
   excluirTuner: boolean;
   nivel: number | null;
   iconos: string[];
+  banlistTcg: FiltroBanlistTcg;
+  soloGenesys: boolean;
+  maxPuntosGenesys: number | null;
 }
 
 export const FILTROS_INICIALES: FiltrosCatalogo = {
@@ -22,6 +33,9 @@ export const FILTROS_INICIALES: FiltrosCatalogo = {
   excluirTuner: false,
   nivel: null,
   iconos: [],
+  banlistTcg: 'all',
+  soloGenesys: false,
+  maxPuntosGenesys: null,
 };
 
 const MECANICAS_CONOCIDAS = [
@@ -49,9 +63,31 @@ export interface CardMetadata {
   level: number | null;
   typeline: string[] | null;
   card_desc: string | null;
+  banlist_tcg: string | null;
+  genesys_points: number | null;
 }
 
-export function extraerMetadatosYgo(card: YgoCard): CardMetadata {
+export function esIlegalEnGenesys(
+  card: Pick<YgoCard, 'type' | 'frameType' | 'typeline'>
+): boolean {
+  const typeStr = (card.type ?? '').toLowerCase();
+  const frame = (card.frameType ?? '').toLowerCase();
+  const tl = (card.typeline ?? []).map((t) => t.toLowerCase());
+
+  return (
+    frame.includes('link') ||
+    frame.includes('pendulum') ||
+    typeStr.includes('link') ||
+    typeStr.includes('pendulum') ||
+    tl.includes('link') ||
+    tl.includes('pendulum')
+  );
+}
+
+export function extraerMetadatosYgo(
+  card: YgoCard,
+  genesysPoints: number | null = null
+): CardMetadata {
   const typeStr = (card.type ?? '').toLowerCase();
   const frame = (card.frameType ?? '').toLowerCase();
 
@@ -85,7 +121,49 @@ export function extraerMetadatosYgo(card: YgoCard): CardMetadata {
     level: card.level ?? card.linkval ?? null,
     typeline,
     card_desc: card.desc ?? null,
+    banlist_tcg: card.banlist_info?.ban_tcg ?? null,
+    genesys_points: esIlegalEnGenesys(card) ? null : genesysPoints,
   };
+}
+
+/**
+ * Consulta los puntos de Genesys para una carta individual.
+ * Si es Link o Péndulo devuelve null sin hacer ninguna llamada a la API.
+ */
+export async function consultarPuntosGenesys(card: YgoCard): Promise<number | null> {
+  if (esIlegalEnGenesys(card)) return null;
+
+  try {
+    const res = await fetch(
+      `https://db.ygoprodeck.com/api/v7/cardinfo.php?id=${card.id}&format=genesys&misc=yes`
+    );
+    if (!res.ok) return null;
+    const json = await res.json();
+    const data = json.data?.[0] as YgoCard | undefined;
+    if (!data) return null;
+    const pts = data.misc_info?.[0]?.genesys_points;
+    return typeof pts === 'number' ? pts : 0;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Evalúa si una carta debería sacarse de la carpeta:
+ * - 'sacar': Baneada en TCG y además ilegal en Genesys o con >= 50 pts.
+ * - 'solo_genesys': Baneada en TCG, pero legal en Genesys con < 50 pts.
+ * - 'ok': Legal en TCG (libre, limitada o semi-limitada).
+ */
+export function evaluarEstadoCarpeta(
+  banlistTcg?: string | null,
+  genesysPoints?: number | null,
+  umbralAlto = UMBRAL_PUNTOS_GENESYS_ALTO
+): 'sacar' | 'solo_genesys' | 'ok' {
+  if (banlistTcg !== 'Forbidden') return 'ok';
+  if (genesysPoints === null || genesysPoints === undefined || genesysPoints >= umbralAlto) {
+    return 'sacar';
+  }
+  return 'solo_genesys';
 }
 
 export function contarFiltrosActivos(f: FiltrosCatalogo): number {
@@ -98,6 +176,9 @@ export function contarFiltrosActivos(f: FiltrosCatalogo): number {
   if (f.excluirTuner) count++;
   if (f.nivel !== null) count++;
   if (f.iconos.length > 0) count += f.iconos.length;
+  if (f.banlistTcg !== 'all') count++;
+  if (f.soloGenesys) count++;
+  if (f.maxPuntosGenesys !== null) count++;
   return count;
 }
 
@@ -120,6 +201,28 @@ export function filtrarInventario(
         ? (item.card_desc ?? '').toLowerCase().includes(q)
         : false;
       if (!enNombre && !enRareza && !enBase && !enTexto) return false;
+    }
+
+    // Filtro Banlist TCG
+    if (filtros.banlistTcg !== 'all') {
+      if (filtros.banlistTcg === 'Unlimited') {
+        if (item.banlist_tcg) return false;
+      } else if (item.banlist_tcg !== filtros.banlistTcg) {
+        return false;
+      }
+    }
+
+    // Filtro Genesys
+    if (filtros.soloGenesys || filtros.maxPuntosGenesys !== null) {
+      if (item.genesys_points === null || item.genesys_points === undefined) {
+        return false;
+      }
+      if (
+        filtros.maxPuntosGenesys !== null &&
+        item.genesys_points > filtros.maxPuntosGenesys
+      ) {
+        return false;
+      }
     }
 
     if (filtros.categoria !== 'all' && item.card_type !== filtros.categoria) {

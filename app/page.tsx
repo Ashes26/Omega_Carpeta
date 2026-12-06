@@ -369,6 +369,28 @@ export default function CatalogoPage() {
                               De: {item.dueno?.nombre ?? 'Jugador'}
                             </span>
                           )}
+                          {item.banlist_tcg === 'Forbidden' && (
+                            <span className="text-[10px] bg-red-950 text-red-300 border border-red-800 px-1.5 py-0.5 rounded font-semibold">
+                              TCG: 0
+                            </span>
+                          )}
+                          {item.banlist_tcg === 'Limited' && (
+                            <span className="text-[10px] bg-orange-950 text-orange-300 border border-orange-800 px-1.5 py-0.5 rounded font-semibold">
+                              TCG: 1
+                            </span>
+                          )}
+                          {item.banlist_tcg === 'Semi-Limited' && (
+                            <span className="text-[10px] bg-amber-950 text-amber-300 border border-amber-800 px-1.5 py-0.5 rounded font-semibold">
+                              TCG: 2
+                            </span>
+                          )}
+                          {item.genesys_points !== null &&
+                            item.genesys_points !== undefined &&
+                            item.genesys_points > 0 && (
+                              <span className="text-[10px] bg-sky-950 text-sky-300 border border-sky-800 px-1.5 py-0.5 rounded font-semibold">
+                                Genesys: {item.genesys_points} pts
+                              </span>
+                            )}
                         </div>
                       </div>
                     </div>
