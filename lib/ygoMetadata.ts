@@ -118,7 +118,10 @@ export function extraerMetadatosYgo(
     frame_type: card.frameType ?? null,
     race: card.race ?? null,
     attribute: card.attribute ?? null,
-    level: card.level ?? card.linkval ?? null,
+    level:
+      typeof card.linkval === 'number' && card.linkval > 0
+        ? card.linkval
+        : card.level ?? null,
     typeline,
     card_desc: card.desc ?? null,
     banlist_tcg: card.banlist_info?.ban_tcg ?? null,

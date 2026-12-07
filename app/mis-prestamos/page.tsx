@@ -26,7 +26,7 @@ export default function MisPrestamosPage() {
     const { data } = await supabase
       .from('prestamos')
       .select('*, prestador:perfiles!prestador_id(nombre), receptor:perfiles!receptor_id(nombre), base:bases(nombre)')
-      .or(`receptor_id.eq.${user.id},prestador_id.eq.${user.id},creado_por.eq.${user.id}`)
+      .or(`receptor_id.eq.${user.id},prestador_id.eq.${user.id}`)
       .order('fecha_creacion', { ascending: false });
 
     if (data) setPrestamos(data as Prestamo[]);
@@ -88,8 +88,8 @@ export default function MisPrestamosPage() {
             const estaActivo =
               p.estado === 'activo_sin_auditar' || p.estado === 'activo_auditado';
             const puedeCerrarDirecto =
-              (p.tipo === 'entre_jugadores' || p.tipo === 'a_externo') &&
-              p.prestador_id === user.id ||
+              ((p.tipo === 'entre_jugadores' || p.tipo === 'a_externo') &&
+                p.prestador_id === user.id) ||
               (p.tipo === 'externo_a_jugador' && p.receptor_id === user.id);
 
             const descripcionMovimiento =
@@ -154,13 +154,15 @@ export default function MisPrestamosPage() {
                   {estaActivo && (
                     <div className="flex gap-2">
                       {p.tipo === 'carpeta_a_jugador' ? (
-                        <button
-                          disabled={procesandoId === p.id}
-                          onClick={() => cambiarEstado(p, 'devolucion_pendiente')}
-                          className="text-xs bg-sky-600 hover:bg-sky-500 disabled:opacity-50 text-white px-3 py-1.5 rounded-lg font-medium"
-                        >
-                          Ya la devolví a la carpeta
-                        </button>
+                        p.receptor_id === user.id && (
+                          <button
+                            disabled={procesandoId === p.id}
+                            onClick={() => cambiarEstado(p, 'devolucion_pendiente')}
+                            className="text-xs bg-sky-600 hover:bg-sky-500 disabled:opacity-50 text-white px-3 py-1.5 rounded-lg font-medium"
+                          >
+                            Ya la devolví a la carpeta
+                          </button>
+                        )
                       ) : puedeCerrarDirecto ? (
                         <button
                           disabled={procesandoId === p.id}
