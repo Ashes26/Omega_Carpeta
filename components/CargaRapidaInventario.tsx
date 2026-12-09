@@ -5,7 +5,12 @@ import { supabase } from '@/lib/supabase';
 import { Base, InventarioItem, Perfil, YgoCard } from '@/types/database';
 import { YgoCardSearch } from '@/components/YgoCardSearch';
 import { RarezaSelector } from '@/components/RarezaSelector';
-import { CardMetadata, consultarPuntosGenesys, evaluarEstadoCarpeta, extraerMetadatosYgo } from '@/lib/ygoMetadata';
+import {
+  CardMetadata,
+  consultarPuntosGenesys,
+  evaluarEstadoCarpeta,
+  extraerMetadatosYgo,
+} from '@/lib/ygoMetadata';
 
 const MAX_POR_LOTE = 10;
 
@@ -39,7 +44,6 @@ export function CargaRapidaInventario({ bases, perfiles, onGuardado }: Props) {
   const [rareza, setRareza] = useState('Sin especificar');
   const [cantidad, setCantidad] = useState(1);
 
-  // Ajusta el valor inicial si en tu types/database.ts usas 'equipo' o 'donada'
   const [tipoPropiedad, setTipoPropiedad] = useState<TipoPropiedad>('donada' as TipoPropiedad);
   const [duenoId, setDuenoId] = useState('');
   const [baseId, setBaseId] = useState('');
@@ -47,6 +51,15 @@ export function CargaRapidaInventario({ bases, perfiles, onGuardado }: Props) {
   const [cola, setCola] = useState<ItemCola[]>([]);
   const [guardando, setGuardando] = useState(false);
   const [aviso, setAviso] = useState<{ tipo: 'ok' | 'err'; texto: string } | null>(null);
+  const [resetKey, setResetKey] = useState(0);
+
+  const limpiarCartaActual = () => {
+    setCarta(null);
+    setGenesysPts(null);
+    setRareza('Sin especificar');
+    setCantidad(1);
+    setResetKey((k) => k + 1);
+  };
 
   const agregarACola = () => {
     setAviso(null);
@@ -66,7 +79,6 @@ export function CargaRapidaInventario({ bases, perfiles, onGuardado }: Props) {
         : null;
     const baseSel = bases.find((b) => b.id === baseId) ?? null;
 
-    // Si ya está exactamente la misma carta + rareza + base + dueño en la cola, suma la cantidad
     const idxExistente = cola.findIndex(
       (item) =>
         item.card_id === carta.id &&
@@ -113,7 +125,6 @@ export function CargaRapidaInventario({ bases, perfiles, onGuardado }: Props) {
       ]);
     }
 
-    // Mantiene la carta seleccionada para agregar otras rarezas de la misma carta al instante
     setCantidad(1);
     setAviso({
       tipo: 'ok',
@@ -150,25 +161,32 @@ export function CargaRapidaInventario({ bases, perfiles, onGuardado }: Props) {
       const totalGuardadas = cola.length;
       setCola([]);
       setCarta(null);
+      setGenesysPts(null);
+      setRareza('Sin especificar');
       setCantidad(1);
+      setTipoPropiedad('donada' as TipoPropiedad);
+      setDuenoId('');
+      setBaseId('');
+      setResetKey((k) => k + 1);
+
       setAviso({
         tipo: 'ok',
         texto: `Se guardaron ${totalGuardadas} referencias en el inventario correctamente.`,
       });
       await onGuardado();
     } catch (err: unknown) {
-        const supaErr = err as { code?: string; message?: string };
-        let texto = 'Error al guardar el lote en inventario.';
+      const supaErr = err as { code?: string; message?: string };
+      let texto = 'Error al guardar el lote en inventario.';
 
-        if (supaErr?.code === '23505') {
-          texto =
-            'Una de las cartas del lote ya existe en el inventario con esa misma rareza, dueño y base. Quítala de la cola y usa el botón "+" en la lista de abajo.';
-        } else if (supaErr?.message) {
-          texto = supaErr.message;
-        }
+      if (supaErr?.code === '23505') {
+        texto =
+          'Una de las cartas del lote ya existe en el inventario con esa misma rareza, dueño y base. Quítala de la cola y usa el botón "+" en la lista de abajo.';
+      } else if (supaErr?.message) {
+        texto = supaErr.message;
+      }
 
-        setAviso({ tipo: 'err', texto });
-      } finally {
+      setAviso({ tipo: 'err', texto });
+    } finally {
       setGuardando(false);
     }
   };
@@ -203,6 +221,7 @@ export function CargaRapidaInventario({ bases, perfiles, onGuardado }: Props) {
       <div>
         <label className="block text-xs text-zinc-400 mb-1">1. Buscar carta (YGOProDeck)</label>
         <YgoCardSearch
+          key={resetKey}
           onSelect={async (c) => {
             setCarta(c);
             setRareza('Sin especificar');
@@ -236,12 +255,13 @@ export function CargaRapidaInventario({ bases, perfiles, onGuardado }: Props) {
             </div>
             <button
               type="button"
-              onClick={() => setCarta(null)}
+              onClick={limpiarCartaActual}
               className="text-xs text-zinc-400 hover:text-zinc-200 shrink-0"
             >
               Limpiar
             </button>
           </div>
+
           {/* Estado Banlist TCG + Genesys */}
           {(() => {
             const banTcg = carta.banlist_info?.ban_tcg ?? null;
@@ -300,6 +320,7 @@ export function CargaRapidaInventario({ bases, perfiles, onGuardado }: Props) {
               </div>
             );
           })()}
+
           <RarezaSelector card={carta} value={rareza} onChange={setRareza} />
 
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
@@ -321,7 +342,6 @@ export function CargaRapidaInventario({ bases, perfiles, onGuardado }: Props) {
                 onChange={(e) => setTipoPropiedad(e.target.value as TipoPropiedad)}
                 className="w-full rounded-lg bg-zinc-800 border border-zinc-700 px-3 py-2 text-sm"
               >
-                {/* Verifica que estos value coincidan con tu CHECK en Supabase */}
                 <option value="donada">De la carpeta / Donada</option>
                 <option value="prestada_a_carpeta">Prestada por jugador</option>
               </select>
@@ -410,7 +430,7 @@ export function CargaRapidaInventario({ bases, perfiles, onGuardado }: Props) {
                     <p className="text-[10px] text-zinc-400 truncate">
                       {item.set_code_rareza}
                       {item.base_nombre ? ` · ${item.base_nombre}` : ''}
-                      {item.dueno_nombre ? ` · De: ${item.dueno_nombre}` : ''}
+                      {item.dueno_nombre ? ` · De: ${item.dueno_nombre}` : ' · Carpeta'}
                     </p>
                   </div>
                 </div>

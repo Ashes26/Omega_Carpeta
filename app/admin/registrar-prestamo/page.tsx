@@ -14,11 +14,27 @@ interface CartaLoteAdmin {
   uid: string;
   inventario_id: string | null;
   base_id: string | null;
+  base_nombre?: string | null;
+  origen?: string;
   card_id: number;
   card_nombre: string;
   card_imagen_url: string | null;
   rareza: string;
   cantidad: number;
+}
+
+function obtenerFechaHoyLocal() {
+  const hoy = new Date();
+  const yyyy = hoy.getFullYear();
+  const mm = String(hoy.getMonth() + 1).padStart(2, '0');
+  const dd = String(hoy.getDate()).padStart(2, '0');
+  return `${yyyy}-${mm}-${dd}`;
+}
+
+function etiquetaOrigen(item: InventarioItem) {
+  return item.tipo_propiedad === 'prestada_a_carpeta'
+    ? `De: ${item.dueno?.nombre ?? 'Jugador'}`
+    : 'Carpeta';
 }
 
 export default function AdminRegistrarPrestamoPage() {
@@ -46,19 +62,19 @@ export default function AdminRegistrarPrestamoPage() {
   const [listaCartas, setListaCartas] = useState<CartaLoteAdmin[]>([]);
 
   const [fechaOriginal, setFechaOriginal] = useState('');
-  const [notas, setNotas] = useState('Migrado desde Google Sheets');
+  const [notas, setNotas] = useState('');
   const [fotoFile, setFotoFile] = useState<File | null>(null);
+
+  // Claves para forzar el reseteo limpio de <form>, <input type="file"> y <YgoCardSearch>
+  const [formKey, setFormKey] = useState(0);
+  const [searchKey, setSearchKey] = useState(0);
 
   const [guardando, setGuardando] = useState(false);
   const [aviso, setAviso] = useState<{ tipo: 'ok' | 'err'; texto: string } | null>(null);
 
   // Inicializar fecha local en cliente (compatible con Cache Components de Next.js 16)
   useEffect(() => {
-    const hoy = new Date();
-    const yyyy = hoy.getFullYear();
-    const mm = String(hoy.getMonth() + 1).padStart(2, '0');
-    const dd = String(hoy.getDate()).padStart(2, '0');
-    setFechaOriginal(`${yyyy}-${mm}-${dd}`);
+    setFechaOriginal(obtenerFechaHoyLocal());
   }, []);
 
   const cargarDatos = useCallback(async () => {
@@ -66,7 +82,7 @@ export default function AdminRegistrarPrestamoPage() {
       supabase.from('perfiles').select('*').order('nombre'),
       supabase
         .from('inventario_carpeta')
-        .select('*, base:bases(nombre)')
+        .select('*, dueno:perfiles(nombre), base:bases(nombre)')
         .gt('stock_disponible', 0)
         .order('nombre'),
     ]);
@@ -83,6 +99,23 @@ export default function AdminRegistrarPrestamoPage() {
     }
   }, [loading, user, esAdmin, router, cargarDatos]);
 
+  const resetearFormulario = () => {
+    setPrestadorId('');
+    setReceptorId('');
+    setNombreExterno('');
+    setFiltroInv('');
+    setInventarioId('');
+    setCartaLibre(null);
+    setRarezaLibre('Sin especificar');
+    setCantidad(1);
+    setListaCartas([]);
+    setFechaOriginal(obtenerFechaHoyLocal());
+    setNotas('');
+    setFotoFile(null);
+    setSearchKey((k) => k + 1);
+    setFormKey((k) => k + 1);
+  };
+
   const inventarioFiltrado = useMemo(() => {
     const q = filtroInv.trim().toLowerCase();
     if (!q) return inventario;
@@ -90,7 +123,8 @@ export default function AdminRegistrarPrestamoPage() {
       (i) =>
         i.nombre.toLowerCase().includes(q) ||
         i.set_code_rareza.toLowerCase().includes(q) ||
-        (i.base?.nombre ?? '').toLowerCase().includes(q)
+        (i.base?.nombre ?? '').toLowerCase().includes(q) ||
+        etiquetaOrigen(i).toLowerCase().includes(q)
     );
   }, [inventario, filtroInv]);
 
@@ -133,6 +167,8 @@ export default function AdminRegistrarPrestamoPage() {
           uid: crypto.randomUUID(),
           inventario_id: itemSeleccionado.id,
           base_id: itemSeleccionado.base_id,
+          base_nombre: itemSeleccionado.base?.nombre ?? null,
+          origen: etiquetaOrigen(itemSeleccionado),
           card_id: itemSeleccionado.card_id,
           card_nombre: itemSeleccionado.nombre,
           card_imagen_url: itemSeleccionado.imagen_url,
@@ -143,6 +179,7 @@ export default function AdminRegistrarPrestamoPage() {
     });
 
     setInventarioId('');
+    setFiltroInv('');
     setCantidad(1);
   };
 
@@ -178,6 +215,7 @@ export default function AdminRegistrarPrestamoPage() {
     setCartaLibre(null);
     setRarezaLibre('Sin especificar');
     setCantidad(1);
+    setSearchKey((k) => k + 1);
   };
 
   const quitarCarta = (uid: string) => {
@@ -229,6 +267,8 @@ export default function AdminRegistrarPrestamoPage() {
             uid: crypto.randomUUID(),
             inventario_id: itemSeleccionado.id,
             base_id: itemSeleccionado.base_id,
+            base_nombre: itemSeleccionado.base?.nombre ?? null,
+            origen: etiquetaOrigen(itemSeleccionado),
             card_id: itemSeleccionado.card_id,
             card_nombre: itemSeleccionado.nombre,
             card_imagen_url: itemSeleccionado.imagen_url,
@@ -306,16 +346,13 @@ export default function AdminRegistrarPrestamoPage() {
       }
 
       const totalRegistradas = cartasFinales.length;
-      setListaCartas([]);
-      setInventarioId('');
-      setCartaLibre(null);
-      setCantidad(1);
-      setFotoFile(null);
+      const primeraCarta = cartasFinales[0];
+      resetearFormulario();
       setAviso({
         tipo: 'ok',
         texto:
           totalRegistradas === 1
-            ? `Registrado y auditado: ${cartasFinales[0].cantidad}x ${cartasFinales[0].card_nombre}.`
+            ? `Registrado y auditado: ${primeraCarta.cantidad}x ${primeraCarta.card_nombre}.`
             : `Registrado lote de ${totalRegistradas} cartas ya auditadas.`,
       });
       await cargarDatos();
@@ -367,6 +404,8 @@ export default function AdminRegistrarPrestamoPage() {
       )}
 
       <form
+        key={formKey}
+        autoComplete="off"
         onSubmit={handleSubmit}
         className="bg-zinc-900 border border-zinc-800 rounded-2xl p-5 space-y-4"
       >
@@ -377,10 +416,16 @@ export default function AdminRegistrarPrestamoPage() {
             value={tipo}
             onChange={(e) => {
               setTipo(e.target.value as TipoPrestamo);
+              setPrestadorId('');
+              setReceptorId('');
+              setNombreExterno('');
+              setFiltroInv('');
               setInventarioId('');
               setCartaLibre(null);
+              setRarezaLibre('Sin especificar');
               setListaCartas([]);
               setCantidad(1);
+              setSearchKey((k) => k + 1);
               setAviso(null);
             }}
             className="w-full rounded-lg bg-zinc-800 border border-zinc-700 px-3 py-2 text-sm"
@@ -462,7 +507,7 @@ export default function AdminRegistrarPrestamoPage() {
                 type="text"
                 value={filtroInv}
                 onChange={(e) => setFiltroInv(e.target.value)}
-                placeholder="Filtrar carta, rareza o base..."
+                placeholder="Filtrar carta, rareza, dueño o base..."
                 className="w-full rounded-lg bg-zinc-800/70 border border-zinc-700 px-3 py-1.5 text-xs"
               />
               <select
@@ -476,7 +521,7 @@ export default function AdminRegistrarPrestamoPage() {
                 <option value="">Selecciona una carta de la carpeta...</option>
                 {inventarioFiltrado.map((item) => (
                   <option key={item.id} value={item.id}>
-                    {item.nombre} — {item.set_code_rareza}
+                    {item.nombre} — {item.set_code_rareza} · {etiquetaOrigen(item)}
                     {item.base?.nombre ? ` [${item.base.nombre}]` : ''} (disp:{' '}
                     {item.stock_disponible})
                   </option>
@@ -484,28 +529,62 @@ export default function AdminRegistrarPrestamoPage() {
               </select>
 
               {itemSeleccionado && (
-                <div className="flex items-end gap-2 pt-1">
-                  <div className="w-28">
-                    <label className="block text-xs text-zinc-400 mb-1">
-                      Cant. (máx. {stockRestanteSeleccionado})
-                    </label>
-                    <input
-                      type="number"
-                      min={1}
-                      max={Math.max(1, stockRestanteSeleccionado)}
-                      value={cantidad}
-                      onChange={(e) => setCantidad(Math.max(1, Number(e.target.value)))}
-                      className="w-full rounded-lg bg-zinc-800 border border-zinc-700 px-3 py-2 text-sm"
-                    />
+                <div className="space-y-2 pt-1">
+                  <div className="flex items-center gap-2.5 bg-zinc-900/70 border border-zinc-800 rounded-lg p-2">
+                    {itemSeleccionado.imagen_url && (
+                      <img
+                        src={itemSeleccionado.imagen_url}
+                        alt={itemSeleccionado.nombre}
+                        className="w-8 h-11 object-cover rounded shrink-0"
+                      />
+                    )}
+                    <div className="min-w-0">
+                      <p className="text-xs font-semibold truncate">{itemSeleccionado.nombre}</p>
+                      <p className="text-[11px] text-zinc-400 truncate">
+                        {itemSeleccionado.set_code_rareza}
+                      </p>
+                      <div className="flex flex-wrap gap-1.5 mt-1">
+                        <span
+                          className={`text-[10px] px-1.5 py-0.5 rounded border ${
+                            itemSeleccionado.tipo_propiedad === 'prestada_a_carpeta'
+                              ? 'bg-amber-950 text-amber-300 border-amber-800'
+                              : 'bg-zinc-800 text-zinc-300 border-zinc-700'
+                          }`}
+                        >
+                          {etiquetaOrigen(itemSeleccionado)}
+                        </span>
+                        {itemSeleccionado.base?.nombre && (
+                          <span className="text-[10px] bg-indigo-950 text-indigo-300 border border-indigo-800 px-1.5 py-0.5 rounded">
+                            Base: {itemSeleccionado.base.nombre}
+                          </span>
+                        )}
+                      </div>
+                    </div>
                   </div>
-                  <button
-                    type="button"
-                    disabled={stockRestanteSeleccionado <= 0}
-                    onClick={agregarCartaCarpeta}
-                    className="flex-1 bg-zinc-700 hover:bg-zinc-600 disabled:opacity-40 text-zinc-100 text-xs font-semibold py-2.5 px-3 rounded-lg transition"
-                  >
-                    + Añadir a la lista
-                  </button>
+
+                  <div className="flex items-end gap-2">
+                    <div className="w-28">
+                      <label className="block text-xs text-zinc-400 mb-1">
+                        Cant. (máx. {stockRestanteSeleccionado})
+                      </label>
+                      <input
+                        type="number"
+                        min={1}
+                        max={Math.max(1, stockRestanteSeleccionado)}
+                        value={cantidad}
+                        onChange={(e) => setCantidad(Math.max(1, Number(e.target.value)))}
+                        className="w-full rounded-lg bg-zinc-800 border border-zinc-700 px-3 py-2 text-sm"
+                      />
+                    </div>
+                    <button
+                      type="button"
+                      disabled={stockRestanteSeleccionado <= 0}
+                      onClick={agregarCartaCarpeta}
+                      className="flex-1 bg-zinc-700 hover:bg-zinc-600 disabled:opacity-40 text-zinc-100 text-xs font-semibold py-2.5 px-3 rounded-lg transition"
+                    >
+                      + Añadir a la lista
+                    </button>
+                  </div>
                 </div>
               )}
             </div>
@@ -513,7 +592,7 @@ export default function AdminRegistrarPrestamoPage() {
             <div className="space-y-3">
               <div>
                 <label className="block text-xs text-zinc-400 mb-1">Buscar y añadir cartas</label>
-                <YgoCardSearch onSelect={(c) => setCartaLibre(c)} />
+                <YgoCardSearch key={searchKey} onSelect={(c) => setCartaLibre(c)} />
               </div>
 
               {cartaLibre && (
@@ -529,7 +608,12 @@ export default function AdminRegistrarPrestamoPage() {
                     </div>
                     <button
                       type="button"
-                      onClick={() => setCartaLibre(null)}
+                      onClick={() => {
+                        setCartaLibre(null);
+                        setRarezaLibre('Sin especificar');
+                        setCantidad(1);
+                        setSearchKey((k) => k + 1);
+                      }}
                       className="text-xs text-zinc-400 hover:text-zinc-200"
                     >
                       Quitar
@@ -589,7 +673,11 @@ export default function AdminRegistrarPrestamoPage() {
                       <p className="text-xs font-medium truncate">
                         {c.cantidad}x {c.card_nombre}
                       </p>
-                      <p className="text-[10px] text-zinc-400 truncate">{c.rareza}</p>
+                      <p className="text-[10px] text-zinc-400 truncate">
+                        {c.rareza}
+                        {c.origen ? ` · ${c.origen}` : ''}
+                        {c.base_nombre ? ` · ${c.base_nombre}` : ''}
+                      </p>
                     </div>
                   </div>
                   <button
@@ -631,7 +719,7 @@ export default function AdminRegistrarPrestamoPage() {
         </div>
 
         <div>
-          <label className="block text-xs text-zinc-400 mb-1">Notas</label>
+          <label className="block text-xs text-zinc-400 mb-1">Notas (opcional)</label>
           <input
             type="text"
             value={notas}

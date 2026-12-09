@@ -41,6 +41,8 @@ export default function NuevoPrestamoExternoPage() {
 
   const [guardando, setGuardando] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [resetKey, setResetKey] = useState(0);
+  const [searchKey, setSearchKey] = useState(0);
 
   useEffect(() => {
     if (!loading) {
@@ -57,6 +59,22 @@ export default function NuevoPrestamoExternoPage() {
       }
     }
   }, [loading, user, router]);
+
+  const resetearFormulario = () => {
+    setTipo('entre_jugadores');
+    setEsBaseExterna(false);
+    setOtroJugadorId('');
+    setNombreExterno('');
+    setNombreBaseExterna('');
+    setCarta(null);
+    setRareza('Sin especificar');
+    setCantidad(1);
+    setListaCartas([]);
+    setNotas('');
+    setFotoFile(null);
+    setResetKey((k) => k + 1);
+    setSearchKey((k) => k + 1);
+  };
 
   const agregarCartaALista = () => {
     if (!carta) return;
@@ -88,6 +106,7 @@ export default function NuevoPrestamoExternoPage() {
     setCarta(null);
     setRareza('Sin especificar');
     setCantidad(1);
+    setSearchKey((k) => k + 1);
   };
 
   const quitarCartaDeLista = (uid: string) => {
@@ -155,11 +174,11 @@ export default function NuevoPrestamoExternoPage() {
         });
 
         if (errInsert) throw errInsert;
+        resetearFormulario();
         router.push('/mis-prestamos');
         return;
       }
 
-      // Si hay una carta seleccionada sin pulsar "+ Añadir", la incluimos automáticamente
       const cartasFinales: CartaLista[] = [...listaCartas];
       if (carta) {
         cartasFinales.push({
@@ -198,6 +217,7 @@ export default function NuevoPrestamoExternoPage() {
       const { error: errInsert } = await supabase.from('prestamos').insert(filas);
       if (errInsert) throw errInsert;
 
+      resetearFormulario();
       router.push('/mis-prestamos');
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : 'Error al registrar el préstamo.');
@@ -218,6 +238,8 @@ export default function NuevoPrestamoExternoPage() {
       </p>
 
       <form
+        key={resetKey}
+        autoComplete="off"
         onSubmit={handleSubmit}
         className="bg-zinc-900 border border-zinc-800 rounded-2xl p-5 space-y-4"
       >
@@ -278,6 +300,7 @@ export default function NuevoPrestamoExternoPage() {
               setEsBaseExterna(e.target.checked);
               setCarta(null);
               setListaCartas([]);
+              setSearchKey((k) => k + 1);
             }}
             className="rounded"
           />
@@ -300,7 +323,7 @@ export default function NuevoPrestamoExternoPage() {
           <div className="space-y-3">
             <div>
               <label className="block text-xs text-zinc-400 mb-1">Buscar y añadir cartas</label>
-              <YgoCardSearch onSelect={(c) => setCarta(c)} />
+              <YgoCardSearch key={searchKey} onSelect={(c) => setCarta(c)} />
             </div>
 
             {carta && (
@@ -316,7 +339,10 @@ export default function NuevoPrestamoExternoPage() {
                   </div>
                   <button
                     type="button"
-                    onClick={() => setCarta(null)}
+                    onClick={() => {
+                      setCarta(null);
+                      setSearchKey((k) => k + 1);
+                    }}
                     className="text-xs text-zinc-400 hover:text-zinc-200"
                   >
                     Quitar

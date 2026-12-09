@@ -66,6 +66,11 @@ export default function CatalogoPage() {
     setTimeout(() => setAviso(null), 4500);
   };
 
+  const etiquetaOrigen = (item: InventarioItem) =>
+    item.tipo_propiedad === 'prestada_a_carpeta'
+      ? `De: ${item.dueno?.nombre ?? 'Jugador'}`
+      : 'Carpeta';
+
   // Manejo del carrito
   const cambiarCantidadCarrito = (item: InventarioItem, nuevaCant: number) => {
     setCarrito((prev) => {
@@ -134,6 +139,8 @@ export default function CatalogoPage() {
       if (error) throw error;
 
       setCarrito({});
+      setNotaModal('');
+      setFotoFile(null);
       setMostrarModalCarrito(false);
       mostrarAviso(
         'ok',
@@ -204,6 +211,9 @@ export default function CatalogoPage() {
       const { error } = await supabase.from('prestamos').insert(filas);
       if (error) throw error;
 
+      setNotaModal('');
+      setFotoFile(null);
+      setSeleccionBase({});
       setBaseModal(null);
       mostrarAviso(
         'ok',
@@ -273,7 +283,7 @@ export default function CatalogoPage() {
       {/* VISTA: CARTAS */}
       {tab === 'cartas' && (
         <>
-        <div className="space-y-2">
+          <div className="space-y-2">
             <div className="flex gap-2">
               <input
                 type="text"
@@ -364,9 +374,13 @@ export default function CatalogoPage() {
                               {item.base.nombre}
                             </span>
                           )}
-                          {item.tipo_propiedad === 'prestada_a_carpeta' && (
+                          {item.tipo_propiedad === 'prestada_a_carpeta' ? (
                             <span className="text-[10px] bg-amber-950 text-amber-300 border border-amber-800 px-1.5 py-0.5 rounded">
                               De: {item.dueno?.nombre ?? 'Jugador'}
+                            </span>
+                          ) : (
+                            <span className="text-[10px] bg-zinc-800 text-zinc-300 border border-zinc-700 px-1.5 py-0.5 rounded">
+                              Carpeta
                             </span>
                           )}
                           {item.banlist_tcg === 'Forbidden' && (
@@ -508,6 +522,7 @@ export default function CatalogoPage() {
       {mostrarModalCarrito && (
         <div className="fixed inset-0 z-40 bg-black/75 flex items-end sm:items-center justify-center p-4">
           <form
+            autoComplete="off"
             onSubmit={confirmarPrestamoCarrito}
             className="w-full max-w-lg max-h-[85vh] flex flex-col bg-zinc-900 border border-zinc-800 rounded-2xl p-5 space-y-4"
           >
@@ -538,7 +553,8 @@ export default function CatalogoPage() {
                     <div className="min-w-0">
                       <p className="text-xs font-medium truncate">{item.nombre}</p>
                       <p className="text-[10px] text-zinc-400 truncate">
-                        {item.set_code_rareza}
+                        {item.set_code_rareza} · {etiquetaOrigen(item)}
+                        {item.base?.nombre ? ` · ${item.base.nombre}` : ''}
                       </p>
                     </div>
                   </div>
@@ -615,6 +631,7 @@ export default function CatalogoPage() {
       {baseModal && (
         <div className="fixed inset-0 z-40 bg-black/75 flex items-end sm:items-center justify-center p-4">
           <form
+            autoComplete="off"
             onSubmit={confirmarPrestamoBase}
             className="w-full max-w-lg max-h-[85vh] flex flex-col bg-zinc-900 border border-zinc-800 rounded-2xl p-5 space-y-4"
           >
@@ -650,7 +667,7 @@ export default function CatalogoPage() {
                         <div className="min-w-0">
                           <p className="text-xs font-medium truncate">{item.nombre}</p>
                           <p className="text-[10px] text-zinc-400 truncate">
-                            {item.set_code_rareza} (disp: {item.stock_disponible})
+                            {item.set_code_rareza} · {etiquetaOrigen(item)} (disp: {item.stock_disponible})
                           </p>
                         </div>
                       </label>
