@@ -7,6 +7,7 @@ import { useAuth } from '@/context/AuthContext';
 import { Base, InventarioItem } from '@/types/database';
 import { subirEvidencia } from '@/lib/uploadEvidencia';
 import { FiltrosCatalogoModal } from '@/components/FiltrosCatalogoModal';
+import { CantidadInput } from '@/components/CantidadInput';
 import {
   contarFiltrosActivos,
   FILTROS_INICIALES,
@@ -37,6 +38,7 @@ export default function CatalogoPage() {
   // Modal: pedir base (completa o parcial)
   const [baseModal, setBaseModal] = useState<Base | null>(null);
   const [seleccionBase, setSeleccionBase] = useState<Record<string, number>>({});
+  const [busquedaModalBase, setBusquedaModalBase] = useState('');
 
   const [filtros, setFiltros] = useState<FiltrosCatalogo>(FILTROS_INICIALES);
   const [mostrarFiltros, setMostrarFiltros] = useState(false);
@@ -165,9 +167,17 @@ export default function CatalogoPage() {
       inicial[c.id] = c.stock_disponible;
     }
     setSeleccionBase(inicial);
+    setBusquedaModalBase('');
     setNotaModal('');
     setFotoFile(null);
     setBaseModal(base);
+  };
+
+  const cerrarModalBase = () => {
+    setBaseModal(null);
+    setBusquedaModalBase('');
+    setNotaModal('');
+    setFotoFile(null);
   };
 
   const confirmarPrestamoBase = async (e: React.FormEvent) => {
@@ -211,13 +221,12 @@ export default function CatalogoPage() {
       const { error } = await supabase.from('prestamos').insert(filas);
       if (error) throw error;
 
-      setNotaModal('');
-      setFotoFile(null);
+      const nombreBase = baseModal.nombre;
       setSeleccionBase({});
-      setBaseModal(null);
+      cerrarModalBase();
       mostrarAviso(
         'ok',
-        `Registradas ${cartasElegidas.length} cartas de ${baseModal.nombre}. Pendiente de auditoría.`
+        `Registradas ${cartasElegidas.length} cartas de ${nombreBase}. Pendiente de auditoría.`
       );
       cargarCatalogo();
     } catch (err: unknown) {
@@ -242,6 +251,23 @@ export default function CatalogoPage() {
     [inventario, busqueda, soloDisponibles, filtros]
   );
 
+  const cartasDisponiblesModalBase = useMemo(() => {
+    if (!baseModal) return [];
+    return inventario.filter(
+      (i) => i.base_id === baseModal.id && i.stock_disponible > 0
+    );
+  }, [inventario, baseModal]);
+
+  const cartasFiltradasModalBase = useMemo(() => {
+    const q = busquedaModalBase.trim().toLowerCase();
+    if (!q) return cartasDisponiblesModalBase;
+    return cartasDisponiblesModalBase.filter(
+      (i) =>
+        i.nombre.toLowerCase().includes(q) ||
+        i.set_code_rareza.toLowerCase().includes(q)
+    );
+  }, [cartasDisponiblesModalBase, busquedaModalBase]);
+
   if (loading || !user) {
     return <div className="p-8 text-center text-sm text-zinc-400">Cargando carpeta...</div>;
   }
@@ -251,16 +277,18 @@ export default function CatalogoPage() {
       {/* Pestañas */}
       <div className="flex gap-2 bg-zinc-900 p-1 rounded-xl border border-zinc-800">
         <button
+          type="button"
           onClick={() => setTab('cartas')}
-          className={`flex-1 py-2 text-xs font-semibold rounded-lg transition ${
+          className={`flex-1 py-2 text-xs font-semibold rounded-lg transition cursor-pointer ${
             tab === 'cartas' ? 'bg-indigo-600 text-white' : 'text-zinc-400 hover:text-zinc-200'
           }`}
         >
           Cartas ({inventario.length})
         </button>
         <button
+          type="button"
           onClick={() => setTab('bases')}
-          className={`flex-1 py-2 text-xs font-semibold rounded-lg transition ${
+          className={`flex-1 py-2 text-xs font-semibold rounded-lg transition cursor-pointer ${
             tab === 'bases' ? 'bg-indigo-600 text-white' : 'text-zinc-400 hover:text-zinc-200'
           }`}
         >
@@ -299,7 +327,7 @@ export default function CatalogoPage() {
               <button
                 type="button"
                 onClick={() => setMostrarFiltros(true)}
-                className={`shrink-0 px-3 py-2 rounded-lg text-xs font-semibold border transition ${
+                className={`shrink-0 px-3 py-2 rounded-lg text-xs font-semibold border transition cursor-pointer ${
                   filtrosActivos > 0
                     ? 'bg-indigo-600 border-indigo-500 text-white'
                     : 'bg-zinc-900 border-zinc-800 text-zinc-200 hover:bg-zinc-800'
@@ -324,7 +352,7 @@ export default function CatalogoPage() {
                 <button
                   type="button"
                   onClick={() => setFiltros(FILTROS_INICIALES)}
-                  className="text-[11px] text-indigo-400 hover:text-indigo-300"
+                  className="text-[11px] text-indigo-400 hover:text-indigo-300 cursor-pointer"
                 >
                   Limpiar filtros ({cartasFiltradas.length} resultados)
                 </button>
@@ -353,6 +381,7 @@ export default function CatalogoPage() {
                         <img
                           src={item.imagen_url}
                           alt={item.nombre}
+                          loading="lazy"
                           className="w-11 h-16 object-cover rounded shrink-0"
                         />
                       )}
@@ -417,7 +446,7 @@ export default function CatalogoPage() {
                       <button
                         type="button"
                         onClick={() => cambiarCantidadCarrito(item, 1)}
-                        className="shrink-0 bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-medium px-3 py-2 rounded-lg transition"
+                        className="shrink-0 bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-medium px-3 py-2 rounded-lg transition cursor-pointer"
                       >
                         + Añadir
                       </button>
@@ -426,9 +455,9 @@ export default function CatalogoPage() {
                         <button
                           type="button"
                           onClick={() => cambiarCantidadCarrito(item, enCarrito - 1)}
-                          className="w-7 h-7 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-sm font-bold"
+                          className="w-7 h-7 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-sm font-bold cursor-pointer"
                         >
-                          -
+                          −
                         </button>
                         <span className="w-6 text-center text-xs font-bold text-indigo-300">
                           {enCarrito}
@@ -437,7 +466,7 @@ export default function CatalogoPage() {
                           type="button"
                           disabled={enCarrito >= item.stock_disponible}
                           onClick={() => cambiarCantidadCarrito(item, enCarrito + 1)}
-                          className="w-7 h-7 rounded-lg bg-indigo-600 hover:bg-indigo-500 disabled:bg-zinc-800 disabled:text-zinc-600 text-white text-sm font-bold"
+                          className="w-7 h-7 rounded-lg bg-indigo-600 hover:bg-indigo-500 disabled:bg-zinc-800 disabled:text-zinc-600 text-white text-sm font-bold cursor-pointer"
                         >
                           +
                         </button>
@@ -477,9 +506,10 @@ export default function CatalogoPage() {
                     </p>
                   </div>
                   <button
+                    type="button"
                     disabled={disponibles === 0}
                     onClick={() => abrirModalBase(base)}
-                    className="shrink-0 bg-indigo-600 hover:bg-indigo-500 disabled:bg-zinc-800 disabled:text-zinc-500 text-white text-xs font-medium px-3.5 py-2 rounded-lg"
+                    className="shrink-0 bg-indigo-600 hover:bg-indigo-500 disabled:bg-zinc-800 disabled:text-zinc-500 text-white text-xs font-medium px-3.5 py-2 rounded-lg cursor-pointer"
                   >
                     Elegir cartas
                   </button>
@@ -502,7 +532,7 @@ export default function CatalogoPage() {
               <button
                 type="button"
                 onClick={() => setCarrito({})}
-                className="text-[11px] text-zinc-400 hover:text-red-400"
+                className="text-[11px] text-zinc-400 hover:text-red-400 cursor-pointer"
               >
                 Vaciar selección
               </button>
@@ -510,7 +540,7 @@ export default function CatalogoPage() {
             <button
               type="button"
               onClick={abrirModalCarrito}
-              className="shrink-0 bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold px-4 py-2.5 rounded-xl transition"
+              className="shrink-0 bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold px-4 py-2.5 rounded-xl transition cursor-pointer"
             >
               Revisar y pedir →
             </button>
@@ -547,6 +577,7 @@ export default function CatalogoPage() {
                       <img
                         src={item.imagen_url}
                         alt={item.nombre}
+                        loading="lazy"
                         className="w-8 h-12 object-cover rounded shrink-0"
                       />
                     )}
@@ -563,16 +594,16 @@ export default function CatalogoPage() {
                     <button
                       type="button"
                       onClick={() => cambiarCantidadCarrito(item, cantidad - 1)}
-                      className="w-6 h-6 rounded bg-zinc-900 hover:bg-zinc-700 text-xs font-bold"
+                      className="w-6 h-6 rounded bg-zinc-900 hover:bg-zinc-700 text-xs font-bold cursor-pointer"
                     >
-                      -
+                      −
                     </button>
                     <span className="w-5 text-center text-xs font-semibold">{cantidad}</span>
                     <button
                       type="button"
                       disabled={cantidad >= item.stock_disponible}
                       onClick={() => cambiarCantidadCarrito(item, cantidad + 1)}
-                      className="w-6 h-6 rounded bg-zinc-900 hover:bg-zinc-700 disabled:opacity-40 text-xs font-bold"
+                      className="w-6 h-6 rounded bg-zinc-900 hover:bg-zinc-700 disabled:opacity-40 text-xs font-bold cursor-pointer"
                     >
                       +
                     </button>
@@ -611,14 +642,14 @@ export default function CatalogoPage() {
               <button
                 type="submit"
                 disabled={enviando || itemsCarrito.length === 0}
-                className="flex-1 bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-white text-sm font-medium py-2.5 rounded-lg"
+                className="flex-1 bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-white text-sm font-medium py-2.5 rounded-lg cursor-pointer"
               >
                 {enviando ? 'Registrando...' : 'Confirmar préstamo'}
               </button>
               <button
                 type="button"
                 onClick={() => setMostrarModalCarrito(false)}
-                className="px-4 bg-zinc-800 hover:bg-zinc-700 text-zinc-300 text-sm rounded-lg"
+                className="px-4 bg-zinc-800 hover:bg-zinc-700 text-zinc-300 text-sm rounded-lg cursor-pointer"
               >
                 Cancelar
               </button>
@@ -642,10 +673,35 @@ export default function CatalogoPage() {
               </p>
             </div>
 
+            {cartasDisponiblesModalBase.length > 6 && (
+              <div className="relative">
+                <input
+                  type="text"
+                  value={busquedaModalBase}
+                  onChange={(e) => setBusquedaModalBase(e.target.value)}
+                  placeholder="Filtrar carta por nombre o rareza..."
+                  className="w-full rounded-lg bg-zinc-800 border border-zinc-700 px-3 py-1.5 pr-7 text-xs text-zinc-100 placeholder-zinc-500 focus:outline-none focus:border-indigo-500"
+                />
+                {busquedaModalBase && (
+                  <button
+                    type="button"
+                    onClick={() => setBusquedaModalBase('')}
+                    aria-label="Limpiar filtro"
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-zinc-400 hover:text-zinc-200 text-xs cursor-pointer"
+                  >
+                    ✕
+                  </button>
+                )}
+              </div>
+            )}
+
             <div className="overflow-y-auto space-y-2 pr-1 flex-1">
-              {inventario
-                .filter((i) => i.base_id === baseModal.id && i.stock_disponible > 0)
-                .map((item) => {
+              {cartasFiltradasModalBase.length === 0 ? (
+                <p className="text-xs text-zinc-500 text-center py-6">
+                  Ninguna carta coincide con &ldquo;{busquedaModalBase}&rdquo;.
+                </p>
+              ) : (
+                cartasFiltradasModalBase.map((item) => {
                   const cantActual = seleccionBase[item.id] ?? 0;
                   return (
                     <div
@@ -662,7 +718,7 @@ export default function CatalogoPage() {
                               [item.id]: e.target.checked ? item.stock_disponible : 0,
                             }))
                           }
-                          className="rounded"
+                          className="rounded shrink-0"
                         />
                         <div className="min-w-0">
                           <p className="text-xs font-medium truncate">{item.nombre}</p>
@@ -673,26 +729,24 @@ export default function CatalogoPage() {
                       </label>
 
                       {cantActual > 0 && (
-                        <input
-                          type="number"
-                          min={1}
-                          max={item.stock_disponible}
-                          value={cantActual}
-                          onChange={(e) =>
-                            setSeleccionBase((prev) => ({
-                              ...prev,
-                              [item.id]: Math.min(
-                                item.stock_disponible,
-                                Math.max(1, Number(e.target.value))
-                              ),
-                            }))
-                          }
-                          className="w-14 rounded bg-zinc-900 border border-zinc-700 px-2 py-1 text-xs text-center"
-                        />
+                        <div className="w-28 shrink-0">
+                          <CantidadInput
+                            value={cantActual}
+                            min={1}
+                            max={item.stock_disponible}
+                            onChange={(val) =>
+                              setSeleccionBase((prev) => ({
+                                ...prev,
+                                [item.id]: val,
+                              }))
+                            }
+                          />
+                        </div>
                       )}
                     </div>
                   );
-                })}
+                })
+              )}
             </div>
 
             <div className="space-y-2 border-t border-zinc-800 pt-3">
@@ -716,14 +770,14 @@ export default function CatalogoPage() {
               <button
                 type="submit"
                 disabled={enviando}
-                className="flex-1 bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-white text-sm font-medium py-2.5 rounded-lg"
+                className="flex-1 bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-white text-sm font-medium py-2.5 rounded-lg cursor-pointer"
               >
                 {enviando ? 'Registrando...' : 'Confirmar selección'}
               </button>
               <button
                 type="button"
-                onClick={() => setBaseModal(null)}
-                className="px-4 bg-zinc-800 hover:bg-zinc-700 text-zinc-300 text-sm rounded-lg"
+                onClick={cerrarModalBase}
+                className="px-4 bg-zinc-800 hover:bg-zinc-700 text-zinc-300 text-sm rounded-lg cursor-pointer"
               >
                 Cancelar
               </button>
@@ -731,6 +785,7 @@ export default function CatalogoPage() {
           </form>
         </div>
       )}
+
       <FiltrosCatalogoModal
         abierto={mostrarFiltros}
         filtros={filtros}
