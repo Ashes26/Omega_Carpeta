@@ -4,8 +4,8 @@ import { AuthProvider } from '@/context/AuthContext';
 import { Navbar } from '@/components/Navbar';
 
 export const metadata: Metadata = {
-  title: 'Carpeta YGO - Inventario y Préstamos',
-  description: 'Control de carpeta compartida y préstamos del equipo',
+  title: 'Proxy Carpeta',
+  description: 'Carpeta y préstamos del equipo Omega Proxy',
 };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
