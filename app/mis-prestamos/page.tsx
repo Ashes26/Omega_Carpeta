@@ -38,6 +38,20 @@ export default function MisPrestamosPage() {
   const [tab, setTab] = useState<TabPrestamos>('recibidos');
   const [verCerrados, setVerCerrados] = useState(false);
   const [procesandoId, setProcesandoId] = useState<string | null>(null);
+  const [expandidos, setExpandidos] = useState<Record<string, boolean>>({});
+  const [busquedaBase, setBusquedaBase] = useState<Record<string, string>>({});
+
+  const toggleExpandido = (id: string) => {
+    const estaAbierto = !!expandidos[id];
+    setExpandidos((prev) => ({ ...prev, [id]: !estaAbierto }));
+    if (estaAbierto) {
+      setBusquedaBase((prev) => {
+        const copia = { ...prev };
+        delete copia[id];
+        return copia;
+      });
+    }
+  };
 
   const cargar = useCallback(async () => {
     if (!user) return;
@@ -201,6 +215,17 @@ export default function MisPrestamosPage() {
               p.estado === 'devolucion_pendiente';
 
             const contraparte = obtenerContraparte(p, esRecibido);
+            const detalle = Array.isArray(p.detalle_cartas) ? p.detalle_cartas : [];
+            const totalCopias = detalle.reduce((acc, c) => acc + c.cantidad, 0);
+            const textoFiltro = busquedaBase[p.id] ?? '';
+            const filtroNormalizado = textoFiltro.trim().toLowerCase();
+            const cartasFiltradas = filtroNormalizado
+              ? detalle.filter(
+                  (c) =>
+                    c.card_nombre.toLowerCase().includes(filtroNormalizado) ||
+                    c.rareza.toLowerCase().includes(filtroNormalizado)
+                )
+              : detalle;
 
             return (
               <div
@@ -250,6 +275,89 @@ export default function MisPrestamosPage() {
                     {badge.texto}
                   </span>
                 </div>
+
+                {/* Desglose opcional de cartas incluidas en una base */}
+                {detalle.length > 0 && (
+                  <div className="pt-1 space-y-2">
+                    <button
+                      type="button"
+                      onClick={() => toggleExpandido(p.id)}
+                      className="text-xs text-indigo-400 hover:text-indigo-300 font-medium cursor-pointer"
+                    >
+                      {expandidos[p.id]
+                        ? `Ocultar cartas (${totalCopias})`
+                        : `Ver cartas incluidas (${totalCopias})`}
+                    </button>
+
+                    {expandidos[p.id] && (
+                      <div className="bg-zinc-950/60 border border-zinc-800 rounded-lg p-2.5 space-y-2">
+                        {detalle.length > 6 && (
+                          <div className="relative">
+                            <input
+                              type="text"
+                              value={textoFiltro}
+                              onChange={(e) =>
+                                setBusquedaBase((prev) => ({
+                                  ...prev,
+                                  [p.id]: e.target.value,
+                                }))
+                              }
+                              placeholder="Filtrar por nombre o rareza..."
+                              className="w-full rounded-md bg-zinc-900 border border-zinc-700 px-2.5 py-1.5 pr-7 text-xs text-zinc-100 placeholder-zinc-500 focus:outline-none focus:border-indigo-500"
+                            />
+                            {textoFiltro && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setBusquedaBase((prev) => ({
+                                    ...prev,
+                                    [p.id]: '',
+                                  }))
+                                }
+                                aria-label="Limpiar filtro"
+                                className="absolute right-2 top-1/2 -translate-y-1/2 text-zinc-400 hover:text-zinc-200 text-xs cursor-pointer"
+                              >
+                                ✕
+                              </button>
+                            )}
+                          </div>
+                        )}
+
+                        {cartasFiltradas.length === 0 ? (
+                          <p className="text-[11px] text-zinc-500 text-center py-3">
+                            Ninguna carta coincide con &ldquo;{textoFiltro}&rdquo;.
+                          </p>
+                        ) : (
+                          <div className="max-h-72 overflow-y-auto grid grid-cols-1 sm:grid-cols-2 gap-2 pr-1">
+                            {cartasFiltradas.map((c, idx) => (
+                              <div
+                                key={`${p.id}-${c.card_id}-${idx}`}
+                                className="flex items-center gap-2.5 text-xs bg-zinc-900/60 rounded-md p-1.5 border border-zinc-800/70"
+                              >
+                                {c.card_imagen_url && (
+                                  <img
+                                    src={c.card_imagen_url}
+                                    alt={c.card_nombre}
+                                    loading="lazy"
+                                    className="w-6 h-9 object-cover rounded shrink-0"
+                                  />
+                                )}
+                                <div className="min-w-0">
+                                  <p className="text-zinc-200 font-medium truncate">
+                                    {c.cantidad}x {c.card_nombre}
+                                  </p>
+                                  <p className="text-[10px] text-zinc-400 truncate">
+                                    {c.rareza}
+                                  </p>
+                                </div>
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                )}
 
                 {/* Pie de tarjeta: fecha/foto y botones de acción */}
                 <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-zinc-800/80">

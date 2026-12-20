@@ -91,7 +91,7 @@ export function Navbar() {
             href="/prestamos/nuevo"
             className={desktopLinkClass('/prestamos/nuevo')}
           >
-            + Externo
+            Nuevos Préstamos
           </Link>
 
           {esAdmin && (
@@ -190,7 +190,7 @@ export function Navbar() {
             onClick={cerrarMenu}
             className={mobileLinkClass('/prestamos/nuevo')}
           >
-            + Externo
+            Nuevos Préstamos
           </Link>
 
           {esAdmin && (

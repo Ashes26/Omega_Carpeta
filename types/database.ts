@@ -92,6 +92,14 @@ export type EstadoPrestamo =
   | 'devuelto'
   | 'rechazado';
 
+export interface DetalleCartaPrestamo {
+  card_id: number;
+  card_nombre: string;
+  card_imagen_url: string | null;
+  rareza: string;
+  cantidad: number;
+}
+
 export interface Prestamo {
   id: string;
   tipo: TipoPrestamo;
@@ -106,6 +114,7 @@ export interface Prestamo {
   card_imagen_url: string | null;
   rareza: string | null;
   cantidad: number;
+  detalle_cartas?: DetalleCartaPrestamo[] | null;
   estado: EstadoPrestamo;
   foto_url: string | null;
   notas: string | null;
