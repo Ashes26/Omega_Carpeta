@@ -7,11 +7,17 @@ interface RarezaSelectorProps {
   card: YgoCard;
   value: string;
   onChange: (value: string) => void;
+  preservarValorInicial?: boolean;
 }
 
 const OPCION_MANUAL = '__MANUAL__';
 
-export function RarezaSelector({ card, value, onChange }: RarezaSelectorProps) {
+export function RarezaSelector({
+  card,
+  value,
+  onChange,
+  preservarValorInicial = false,
+}: RarezaSelectorProps) {
   const [filtro, setFiltro] = useState('');
   const [modoManual, setModoManual] = useState(false);
 
@@ -34,9 +40,17 @@ export function RarezaSelector({ card, value, onChange }: RarezaSelectorProps) {
     return lista;
   }, [card]);
 
-  // Al cambiar de carta, reinicia el filtro y selecciona la primera impresión oficial si existe
+  // Al cambiar de carta: si estamos editando, conserva la rareza actual; si es nueva, elige la primera oficial
   useEffect(() => {
     setFiltro('');
+    const valorActual = value.trim();
+
+    if (preservarValorInicial && valorActual && valorActual !== 'Sin especificar') {
+      const existeEnOficiales = opcionesOficiales.some((o) => o.valor === valorActual);
+      setModoManual(!existeEnOficiales);
+      return;
+    }
+
     if (opcionesOficiales.length > 0) {
       setModoManual(false);
       onChange(opcionesOficiales[0].valor);

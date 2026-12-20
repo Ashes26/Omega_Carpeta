@@ -36,6 +36,18 @@ export default function AdminInventarioPage() {
 
   // Estado pestaña Bases: expandir cartas + modal editar base
   const [basesExpandidas, setBasesExpandidas] = useState<Record<string, boolean>>({});
+  const [busquedaEnBase, setBusquedaEnBase] = useState<Record<string, string>>({});
+  const toggleBaseExpandida = (baseId: string) => {
+    const estabaAbierta = !!basesExpandidas[baseId];
+    setBasesExpandidas((prev) => ({ ...prev, [baseId]: !estabaAbierta }));
+    if (estabaAbierta) {
+      setBusquedaEnBase((prev) => {
+        const copia = { ...prev };
+        delete copia[baseId];
+        return copia;
+      });
+    }
+  };
   const [baseEditando, setBaseEditando] = useState<Base | null>(null);
   const [editBaseNombre, setEditBaseNombre] = useState('');
   const [editBaseDesc, setEditBaseDesc] = useState('');
@@ -910,6 +922,15 @@ export default function AdminInventarioPage() {
                 const cartasEnBase = inventario.filter((i) => i.base_id === base.id);
                 const totalCopias = cartasEnBase.reduce((acc, i) => acc + i.stock_total, 0);
                 const expandida = !!basesExpandidas[base.id];
+                const textoFiltroBase = busquedaEnBase[base.id] ?? '';
+                const filtroBaseNorm = textoFiltroBase.trim().toLowerCase();
+                const cartasBaseFiltradas = filtroBaseNorm
+                  ? cartasEnBase.filter(
+                      (i) =>
+                        i.nombre.toLowerCase().includes(filtroBaseNorm) ||
+                        i.set_code_rareza.toLowerCase().includes(filtroBaseNorm)
+                    )
+                  : cartasEnBase;
 
                 return (
                   <div
@@ -942,12 +963,7 @@ export default function AdminInventarioPage() {
                       <div className="flex items-center gap-1.5 shrink-0">
                         <button
                           type="button"
-                          onClick={() =>
-                            setBasesExpandidas((prev) => ({
-                              ...prev,
-                              [base.id]: !prev[base.id],
-                            }))
-                          }
+                          onClick={() => toggleBaseExpandida(base.id)}
                           className="px-2.5 h-7 rounded bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 text-[11px] font-medium text-zinc-200 transition cursor-pointer"
                         >
                           {expandida ? 'Ocultar' : 'Ver cartas'}
@@ -963,56 +979,96 @@ export default function AdminInventarioPage() {
                     </div>
 
                     {expandida && (
-                      <div className="border-t border-zinc-800 pt-3">
+                      <div className="border-t border-zinc-800 pt-3 space-y-2">
                         {cartasEnBase.length === 0 ? (
                           <p className="text-xs text-zinc-500">
                             Esta base no tiene cartas asignadas todavía. Puedes agregarlas desde la pestaña Cartas.
                           </p>
                         ) : (
-                          <div className="max-h-80 overflow-y-auto space-y-2 pr-1">
-                            {cartasEnBase.map((item) => (
-                              <div
-                                key={item.id}
-                                className="flex items-center justify-between gap-2 bg-zinc-950/60 border border-zinc-800/80 rounded-lg p-2"
-                              >
-                                <div className="flex items-center gap-2.5 min-w-0">
-                                  {item.imagen_url && (
-                                    <img
-                                      src={item.imagen_url}
-                                      alt={item.nombre}
-                                      loading="lazy"
-                                      className="w-7 h-10 object-cover rounded shrink-0"
-                                    />
-                                  )}
-                                  <div className="min-w-0">
-                                    <p className="text-xs font-medium text-zinc-100 truncate">
-                                      {item.stock_disponible}/{item.stock_total} · {item.nombre}
-                                    </p>
-                                    <p className="text-[10px] text-zinc-400 truncate">
-                                      {item.set_code_rareza}
-                                    </p>
-                                  </div>
-                                </div>
-
-                                <div className="flex items-center gap-1.5 shrink-0">
+                          <>
+                            {cartasEnBase.length > 6 && (
+                              <div className="relative">
+                                <input
+                                  type="text"
+                                  value={textoFiltroBase}
+                                  onChange={(e) =>
+                                    setBusquedaEnBase((prev) => ({
+                                      ...prev,
+                                      [base.id]: e.target.value,
+                                    }))
+                                  }
+                                  placeholder="Filtrar cartas de esta base por nombre o rareza..."
+                                  className="w-full rounded-md bg-zinc-950 border border-zinc-700 px-2.5 py-1.5 pr-7 text-xs text-zinc-100 placeholder-zinc-500 focus:outline-none focus:border-amber-500"
+                                />
+                                {textoFiltroBase && (
                                   <button
                                     type="button"
-                                    onClick={() => abrirModalEditar(item)}
-                                    className="text-[11px] px-2 py-1 rounded bg-zinc-800 hover:bg-indigo-600 text-zinc-200 transition cursor-pointer"
+                                    onClick={() =>
+                                      setBusquedaEnBase((prev) => ({
+                                        ...prev,
+                                        [base.id]: '',
+                                      }))
+                                    }
+                                    aria-label="Limpiar filtro"
+                                    className="absolute right-2 top-1/2 -translate-y-1/2 text-zinc-400 hover:text-zinc-200 text-xs cursor-pointer"
                                   >
-                                    Editar
+                                    ✕
                                   </button>
-                                  <button
-                                    type="button"
-                                    onClick={() => handleQuitarCartaDeBase(item)}
-                                    className="text-[11px] px-2 py-1 rounded bg-zinc-800 hover:bg-red-900/70 text-zinc-300 hover:text-red-200 transition cursor-pointer"
-                                  >
-                                    Sacar
-                                  </button>
-                                </div>
+                                )}
                               </div>
-                            ))}
-                          </div>
+                            )}
+
+                            {cartasBaseFiltradas.length === 0 ? (
+                              <p className="text-[11px] text-zinc-500 text-center py-3">
+                                Ninguna carta coincide con &ldquo;{textoFiltroBase}&rdquo;.
+                              </p>
+                            ) : (
+                              <div className="max-h-80 overflow-y-auto space-y-2 pr-1">
+                                {cartasBaseFiltradas.map((item) => (
+                                  <div
+                                    key={item.id}
+                                    className="flex items-center justify-between gap-2 bg-zinc-950/60 border border-zinc-800/80 rounded-lg p-2"
+                                  >
+                                    <div className="flex items-center gap-2.5 min-w-0">
+                                      {item.imagen_url && (
+                                        <img
+                                          src={item.imagen_url}
+                                          alt={item.nombre}
+                                          loading="lazy"
+                                          className="w-7 h-10 object-cover rounded shrink-0"
+                                        />
+                                      )}
+                                      <div className="min-w-0">
+                                        <p className="text-xs font-medium text-zinc-100 truncate">
+                                          {item.stock_disponible}/{item.stock_total} · {item.nombre}
+                                        </p>
+                                        <p className="text-[10px] text-zinc-400 truncate">
+                                          {item.set_code_rareza}
+                                        </p>
+                                      </div>
+                                    </div>
+
+                                    <div className="flex items-center gap-1.5 shrink-0">
+                                      <button
+                                        type="button"
+                                        onClick={() => abrirModalEditar(item)}
+                                        className="text-[11px] px-2 py-1 rounded bg-zinc-800 hover:bg-indigo-600 text-zinc-200 transition cursor-pointer"
+                                      >
+                                        Editar
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={() => handleQuitarCartaDeBase(item)}
+                                        className="text-[11px] px-2 py-1 rounded bg-zinc-800 hover:bg-red-900/70 text-zinc-300 hover:text-red-200 transition cursor-pointer"
+                                      >
+                                        Sacar
+                                      </button>
+                                    </div>
+                                  </div>
+                                ))}
+                              </div>
+                            )}
+                          </>
                         )}
                       </div>
                     )}
@@ -1154,6 +1210,7 @@ export default function AdminInventarioPage() {
                   card={cartaYgoEdit}
                   value={editRareza}
                   onChange={setEditRareza}
+                  preservarValorInicial
                 />
               ) : (
                 <div>
