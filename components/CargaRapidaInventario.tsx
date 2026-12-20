@@ -5,6 +5,7 @@ import { supabase } from '@/lib/supabase';
 import { Base, InventarioItem, Perfil, YgoCard } from '@/types/database';
 import { YgoCardSearch } from '@/components/YgoCardSearch';
 import { RarezaSelector } from '@/components/RarezaSelector';
+import { CantidadInput } from '@/components/CantidadInput';
 import {
   CardMetadata,
   consultarPuntosGenesys,
@@ -44,7 +45,7 @@ export function CargaRapidaInventario({ bases, perfiles, onGuardado }: Props) {
   const [rareza, setRareza] = useState('Sin especificar');
   const [cantidad, setCantidad] = useState(1);
 
-  const [tipoPropiedad, setTipoPropiedad] = useState<TipoPropiedad>('donada' as TipoPropiedad);
+  const [tipoPropiedad, setTipoPropiedad] = useState<TipoPropiedad>('donada');
   const [duenoId, setDuenoId] = useState('');
   const [baseId, setBaseId] = useState('');
 
@@ -58,6 +59,9 @@ export function CargaRapidaInventario({ bases, perfiles, onGuardado }: Props) {
     setGenesysPts(null);
     setRareza('Sin especificar');
     setCantidad(1);
+    setTipoPropiedad('donada');
+    setDuenoId('');
+    setBaseId('');
     setResetKey((k) => k + 1);
   };
 
@@ -72,6 +76,7 @@ export function CargaRapidaInventario({ bases, perfiles, onGuardado }: Props) {
       return;
     }
 
+    const cantidadValida = Math.max(1, cantidad);
     const rarezaLimpia = rareza.trim() || 'Sin especificar';
     const duenoSel =
       tipoPropiedad === 'prestada_a_carpeta'
@@ -93,7 +98,7 @@ export function CargaRapidaInventario({ bases, perfiles, onGuardado }: Props) {
         const copia = [...prev];
         copia[idxExistente] = {
           ...copia[idxExistente],
-          cantidad: copia[idxExistente].cantidad + cantidad,
+          cantidad: copia[idxExistente].cantidad + cantidadValida,
         };
         return copia;
       });
@@ -114,7 +119,7 @@ export function CargaRapidaInventario({ bases, perfiles, onGuardado }: Props) {
           nombre: carta.name,
           imagen_url: carta.card_images[0]?.image_url_small ?? null,
           set_code_rareza: rarezaLimpia,
-          cantidad,
+          cantidad: cantidadValida,
           tipo_propiedad: tipoPropiedad,
           dueno_id: duenoSel?.id ?? null,
           dueno_nombre: duenoSel?.nombre ?? null,
@@ -125,11 +130,22 @@ export function CargaRapidaInventario({ bases, perfiles, onGuardado }: Props) {
       ]);
     }
 
-    setCantidad(1);
+    const nombreAgregado = carta.name;
+    limpiarCartaActual();
     setAviso({
       tipo: 'ok',
-      texto: `Añadida a la cola: ${cantidad}x ${carta.name} (${rarezaLimpia}). Puedes añadir otra rareza o buscar otra carta.`,
+      texto: `Añadida a la cola: ${cantidadValida}x ${nombreAgregado} (${rarezaLimpia}).`,
     });
+  };
+
+  const cambiarCantidadEnCola = (uid: string, delta: number) => {
+    setCola((prev) =>
+      prev.map((item) =>
+        item.uid === uid
+          ? { ...item, cantidad: Math.max(1, item.cantidad + delta) }
+          : item
+      )
+    );
   };
 
   const quitarDeCola = (uid: string) => {
@@ -160,14 +176,7 @@ export function CargaRapidaInventario({ bases, perfiles, onGuardado }: Props) {
 
       const totalGuardadas = cola.length;
       setCola([]);
-      setCarta(null);
-      setGenesysPts(null);
-      setRareza('Sin especificar');
-      setCantidad(1);
-      setTipoPropiedad('donada' as TipoPropiedad);
-      setDuenoId('');
-      setBaseId('');
-      setResetKey((k) => k + 1);
+      limpiarCartaActual();
 
       setAviso({
         tipo: 'ok',
@@ -197,7 +206,7 @@ export function CargaRapidaInventario({ bases, perfiles, onGuardado }: Props) {
         <div>
           <h2 className="text-sm font-bold">Carga rápida al inventario</h2>
           <p className="text-xs text-zinc-400">
-            Agrega varias rarezas de una misma carta o mezcla hasta {MAX_POR_LOTE} referencias por lote
+            Agrega hasta {MAX_POR_LOTE} referencias por lote antes de guardar
           </p>
         </div>
         <span className="text-xs font-semibold px-2.5 py-1 rounded-full bg-zinc-800 text-indigo-300 shrink-0">
@@ -226,6 +235,9 @@ export function CargaRapidaInventario({ bases, perfiles, onGuardado }: Props) {
             setCarta(c);
             setRareza('Sin especificar');
             setCantidad(1);
+            setTipoPropiedad('donada');
+            setDuenoId('');
+            setBaseId('');
             setAviso(null);
             setGenesysPts(null);
             setCargandoGenesys(true);
@@ -249,14 +261,14 @@ export function CargaRapidaInventario({ bases, perfiles, onGuardado }: Props) {
               <div className="min-w-0">
                 <p className="text-sm font-semibold truncate">{carta.name}</p>
                 <p className="text-[11px] text-zinc-400">
-                  Elige una rareza y añádela; la carta quedará abierta para cargar otra rareza
+                  Configura rareza, cantidad y propiedad antes de añadir a la cola
                 </p>
               </div>
             </div>
             <button
               type="button"
               onClick={limpiarCartaActual}
-              className="text-xs text-zinc-400 hover:text-zinc-200 shrink-0"
+              className="text-xs text-zinc-400 hover:text-zinc-200 shrink-0 cursor-pointer"
             >
               Limpiar
             </button>
@@ -326,20 +338,18 @@ export function CargaRapidaInventario({ bases, perfiles, onGuardado }: Props) {
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
             <div>
               <label className="block text-xs text-zinc-400 mb-1">Cantidad</label>
-              <input
-                type="number"
-                min={1}
-                value={cantidad}
-                onChange={(e) => setCantidad(Math.max(1, Number(e.target.value)))}
-                className="w-full rounded-lg bg-zinc-800 border border-zinc-700 px-3 py-2 text-sm"
-              />
+              <CantidadInput value={cantidad} onChange={setCantidad} />
             </div>
 
             <div>
               <label className="block text-xs text-zinc-400 mb-1">Propiedad</label>
               <select
                 value={tipoPropiedad}
-                onChange={(e) => setTipoPropiedad(e.target.value as TipoPropiedad)}
+                onChange={(e) => {
+                  const val = e.target.value as TipoPropiedad;
+                  setTipoPropiedad(val);
+                  if (val === 'donada') setDuenoId('');
+                }}
                 className="w-full rounded-lg bg-zinc-800 border border-zinc-700 px-3 py-2 text-sm"
               >
                 <option value="donada">De la carpeta / Donada</option>
@@ -386,9 +396,9 @@ export function CargaRapidaInventario({ bases, perfiles, onGuardado }: Props) {
             type="button"
             onClick={agregarACola}
             disabled={cola.length >= MAX_POR_LOTE}
-            className="w-full bg-zinc-700 hover:bg-zinc-600 disabled:opacity-40 text-zinc-100 text-xs font-semibold py-2.5 rounded-lg transition"
+            className="w-full bg-zinc-700 hover:bg-zinc-600 disabled:opacity-40 text-zinc-100 text-xs font-semibold py-2.5 rounded-lg transition cursor-pointer"
           >
-            + Añadir esta rareza a la cola ({cola.length}/{MAX_POR_LOTE})
+            + Añadir a la cola ({cola.length}/{MAX_POR_LOTE})
           </button>
         </div>
       )}
@@ -403,7 +413,7 @@ export function CargaRapidaInventario({ bases, perfiles, onGuardado }: Props) {
             <button
               type="button"
               onClick={() => setCola([])}
-              className="text-[11px] text-zinc-400 hover:text-red-400"
+              className="text-[11px] text-zinc-400 hover:text-red-400 cursor-pointer"
             >
               Vaciar cola
             </button>
@@ -435,13 +445,31 @@ export function CargaRapidaInventario({ bases, perfiles, onGuardado }: Props) {
                   </div>
                 </div>
 
-                <button
-                  type="button"
-                  onClick={() => quitarDeCola(item.uid)}
-                  className="text-xs text-red-400 hover:text-red-300 px-2 py-1 shrink-0"
-                >
-                  Quitar
-                </button>
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => cambiarCantidadEnCola(item.uid, -1)}
+                    aria-label="Restar copia"
+                    className="w-6 h-6 rounded bg-zinc-700 hover:bg-zinc-600 text-xs font-bold text-zinc-200 cursor-pointer"
+                  >
+                    −
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => cambiarCantidadEnCola(item.uid, 1)}
+                    aria-label="Sumar copia"
+                    className="w-6 h-6 rounded bg-zinc-700 hover:bg-zinc-600 text-xs font-bold text-zinc-200 cursor-pointer"
+                  >
+                    +
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => quitarDeCola(item.uid)}
+                    className="text-xs text-red-400 hover:text-red-300 px-1.5 py-1 cursor-pointer"
+                  >
+                    Quitar
+                  </button>
+                </div>
               </div>
             ))}
           </div>
@@ -450,7 +478,7 @@ export function CargaRapidaInventario({ bases, perfiles, onGuardado }: Props) {
             type="button"
             disabled={guardando}
             onClick={guardarLote}
-            className="w-full bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-white text-sm font-medium py-2.5 rounded-lg transition"
+            className="w-full bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-white text-sm font-medium py-2.5 rounded-lg transition cursor-pointer"
           >
             {guardando
               ? 'Guardando lote...'
