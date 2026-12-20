@@ -7,17 +7,35 @@ import { useAuth } from '@/context/AuthContext';
 import { EstadoPrestamo, Prestamo } from '@/types/database';
 
 const ETIQUETA_ESTADO: Record<EstadoPrestamo, { texto: string; clase: string }> = {
-  activo_sin_auditar: { texto: 'Sin auditar', clase: 'bg-amber-950 text-amber-300 border-amber-800' },
-  activo_auditado: { texto: 'Activo (Auditado)', clase: 'bg-indigo-950 text-indigo-300 border-indigo-800' },
-  devolucion_pendiente: { texto: 'Devolución por confirmar', clase: 'bg-sky-950 text-sky-300 border-sky-800' },
-  devuelto: { texto: 'Devuelto', clase: 'bg-emerald-950 text-emerald-300 border-emerald-800' },
-  rechazado: { texto: 'Rechazado', clase: 'bg-red-950 text-red-300 border-red-800' },
+  activo_sin_auditar: {
+    texto: 'Sin auditar',
+    clase: 'bg-amber-950/80 text-amber-300 border-amber-800/80',
+  },
+  activo_auditado: {
+    texto: 'Auditado',
+    clase: 'bg-indigo-950/80 text-indigo-300 border-indigo-800/80',
+  },
+  devolucion_pendiente: {
+    texto: 'Por confirmar',
+    clase: 'bg-sky-950/80 text-sky-300 border-sky-800/80',
+  },
+  devuelto: {
+    texto: 'Devuelto',
+    clase: 'bg-emerald-950/80 text-emerald-300 border-emerald-800/80',
+  },
+  rechazado: {
+    texto: 'Rechazado',
+    clase: 'bg-red-950/80 text-red-300 border-red-800/80',
+  },
 };
+
+type TabPrestamos = 'recibidos' | 'prestados';
 
 export default function MisPrestamosPage() {
   const { user, loading } = useAuth();
   const router = useRouter();
   const [prestamos, setPrestamos] = useState<Prestamo[]>([]);
+  const [tab, setTab] = useState<TabPrestamos>('recibidos');
   const [verCerrados, setVerCerrados] = useState(false);
   const [procesandoId, setProcesandoId] = useState<string | null>(null);
 
@@ -25,7 +43,9 @@ export default function MisPrestamosPage() {
     if (!user) return;
     const { data } = await supabase
       .from('prestamos')
-      .select('*, prestador:perfiles!prestador_id(nombre), receptor:perfiles!receptor_id(nombre), base:bases(nombre)')
+      .select(
+        '*, prestador:perfiles!prestador_id(nombre), receptor:perfiles!receptor_id(nombre), base:bases(nombre)'
+      )
       .or(`receptor_id.eq.${user.id},prestador_id.eq.${user.id}`)
       .order('fecha_creacion', { ascending: false });
 
@@ -39,13 +59,18 @@ export default function MisPrestamosPage() {
     }
   }, [loading, user, router, cargar]);
 
-  const cambiarEstado = async (p: Prestamo, nuevoEstado: 'devolucion_pendiente' | 'devuelto') => {
+  const cambiarEstado = async (
+    p: Prestamo,
+    nuevoEstado: 'devolucion_pendiente' | 'devuelto'
+  ) => {
     setProcesandoId(p.id);
     const { error } = await supabase
       .from('prestamos')
       .update({
         estado: nuevoEstado,
-        ...(nuevoEstado === 'devuelto' ? { fecha_devolucion: new Date().toISOString() } : {}),
+        ...(nuevoEstado === 'devuelto'
+          ? { fecha_devolucion: new Date().toISOString() }
+          : {}),
       })
       .eq('id', p.id);
 
@@ -55,75 +80,166 @@ export default function MisPrestamosPage() {
 
   if (loading || !user) return null;
 
-  const lista = prestamos.filter((p) =>
+  const filtrados = prestamos.filter((p) =>
     verCerrados ? true : !['devuelto', 'rechazado'].includes(p.estado)
   );
 
+  const recibidos = filtrados.filter((p) => p.receptor_id === user.id);
+  const prestados = filtrados.filter(
+    (p) => p.prestador_id === user.id && p.receptor_id !== user.id
+  );
+
+  const listaActual = tab === 'recibidos' ? recibidos : prestados;
+
+  const obtenerContraparte = (p: Prestamo, esRecibido: boolean) => {
+    if (esRecibido) {
+      if (p.tipo === 'carpeta_a_jugador') return 'Carpeta del equipo';
+      if (p.tipo === 'externo_a_jugador') return `${p.nombre_externo} (Externo)`;
+      return p.prestador?.nombre ?? 'Jugador';
+    }
+    if (p.tipo === 'a_externo') return `${p.nombre_externo} (Externo)`;
+    return p.receptor?.nombre ?? 'Jugador';
+  };
+
   return (
     <main className="max-w-4xl mx-auto p-4 space-y-4 pb-20">
-      <div className="flex items-center justify-between">
+      {/* Cabecera */}
+      <div className="flex items-center justify-between gap-3">
         <div>
-          <h1 className="text-lg font-bold">Mis Préstamos</h1>
-          <p className="text-xs text-zinc-400">Cartas que tienes en tu poder o prestaste</p>
+          <h1 className="text-lg font-bold text-white">Mis Préstamos</h1>
+          <p className="text-xs text-zinc-400">
+            Controla qué cartas debes devolver y cuáles te deben
+          </p>
         </div>
-        <label className="flex items-center gap-2 text-xs text-zinc-400">
-          <input
-            type="checkbox"
-            checked={verCerrados}
-            onChange={(e) => setVerCerrados(e.target.checked)}
-            className="rounded"
-          />
-          Ver historial
-        </label>
+
+        <button
+          type="button"
+          onClick={() => setVerCerrados((prev) => !prev)}
+          className={`shrink-0 text-xs font-medium px-3 py-1.5 rounded-lg border transition cursor-pointer ${
+            verCerrados
+              ? 'bg-zinc-800 text-white border-zinc-600'
+              : 'bg-zinc-900 text-zinc-400 border-zinc-800 hover:text-zinc-200'
+          }`}
+        >
+          {verCerrados ? 'Ocultar historial' : 'Ver historial'}
+        </button>
       </div>
 
-      {lista.length === 0 ? (
-        <p className="text-xs text-zinc-500 text-center py-10 bg-zinc-900 rounded-xl border border-zinc-800">
-          No tienes préstamos activos en este momento.
-        </p>
+      {/* Selector de pestañas */}
+      <div className="grid grid-cols-2 gap-1.5 bg-zinc-900 p-1 rounded-xl border border-zinc-800">
+        <button
+          type="button"
+          onClick={() => setTab('recibidos')}
+          className={`flex items-center justify-center gap-2 py-2.5 px-3 rounded-lg text-xs sm:text-sm font-medium transition cursor-pointer ${
+            tab === 'recibidos'
+              ? 'bg-indigo-600 text-white shadow'
+              : 'text-zinc-400 hover:text-zinc-200'
+          }`}
+        >
+          <span>Pedí prestadas</span>
+          <span
+            className={`text-[11px] px-1.5 py-0.5 rounded-full font-semibold ${
+              tab === 'recibidos'
+                ? 'bg-indigo-500/80 text-white'
+                : 'bg-zinc-800 text-zinc-300'
+            }`}
+          >
+            {recibidos.length}
+          </span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setTab('prestados')}
+          className={`flex items-center justify-center gap-2 py-2.5 px-3 rounded-lg text-xs sm:text-sm font-medium transition cursor-pointer ${
+            tab === 'prestados'
+              ? 'bg-teal-600 text-white shadow'
+              : 'text-zinc-400 hover:text-zinc-200'
+          }`}
+        >
+          <span>Presté</span>
+          <span
+            className={`text-[11px] px-1.5 py-0.5 rounded-full font-semibold ${
+              tab === 'prestados'
+                ? 'bg-teal-500/80 text-white'
+                : 'bg-zinc-800 text-zinc-300'
+            }`}
+          >
+            {prestados.length}
+          </span>
+        </button>
+      </div>
+
+      {/* Lista de tarjetas */}
+      {listaActual.length === 0 ? (
+        <div className="text-center py-12 px-4 bg-zinc-900/70 rounded-xl border border-zinc-800">
+          <p className="text-sm text-zinc-400">
+            {tab === 'recibidos'
+              ? verCerrados
+                ? 'No tienes registros de cartas que hayas pedido prestadas.'
+                : 'No tienes cartas prestadas por devolver.'
+              : verCerrados
+              ? 'No tienes registros de cartas que hayas prestado.'
+              : 'No tienes cartas prestadas a otros en este momento.'}
+          </p>
+        </div>
       ) : (
-        <div className="space-y-2.5">
-          {lista.map((p) => {
+        <div className="space-y-3">
+          {listaActual.map((p) => {
+            const esRecibido = tab === 'recibidos';
             const badge = ETIQUETA_ESTADO[p.estado];
             const estaActivo =
-              p.estado === 'activo_sin_auditar' || p.estado === 'activo_auditado';
+              p.estado === 'activo_sin_auditar' ||
+              p.estado === 'activo_auditado';
             const puedeCerrarDirecto =
               ((p.tipo === 'entre_jugadores' || p.tipo === 'a_externo') &&
                 p.prestador_id === user.id) ||
               (p.tipo === 'externo_a_jugador' && p.receptor_id === user.id);
+            const puedeConfirmarDevolucion =
+              p.tipo === 'entre_jugadores' &&
+              p.prestador_id === user.id &&
+              p.estado === 'devolucion_pendiente';
 
-            const descripcionMovimiento =
-              p.tipo === 'carpeta_a_jugador'
-                ? 'Carpeta → Tú'
-                : p.tipo === 'entre_jugadores'
-                ? `${p.prestador?.nombre ?? 'Jugador'} → ${p.receptor?.nombre ?? 'Jugador'}`
-                : p.tipo === 'a_externo'
-                ? `Tú → ${p.nombre_externo} (Externo)`
-                : `${p.nombre_externo} (Externo) → Tú`;
+            const contraparte = obtenerContraparte(p, esRecibido);
 
             return (
               <div
                 key={p.id}
-                className="bg-zinc-900 border border-zinc-800 rounded-xl p-3.5 space-y-2.5"
+                className={`bg-zinc-900 border border-zinc-800 border-l-4 ${
+                  esRecibido ? 'border-l-indigo-500' : 'border-l-teal-500'
+                } rounded-xl p-3.5 space-y-3`}
               >
                 <div className="flex items-start justify-between gap-3">
-                  <div className="flex items-center gap-3 min-w-0">
+                  <div className="flex items-start gap-3 min-w-0">
                     {p.card_imagen_url && (
                       <img
                         src={p.card_imagen_url}
                         alt={p.card_nombre ?? 'Carta'}
-                        className="w-10 h-14 object-cover rounded shrink-0"
+                        className="w-11 h-16 object-cover rounded shrink-0 border border-zinc-800"
                       />
                     )}
-                    <div className="min-w-0">
-                      <p className="text-sm font-semibold truncate">
+                    <div className="min-w-0 space-y-1">
+                      <p className="text-sm font-semibold text-zinc-100 leading-tight">
                         {p.cantidad}x {p.card_nombre ?? p.base?.nombre ?? 'Base'}
                       </p>
-                      <p className="text-xs text-zinc-400 truncate">
-                        {p.rareza} · {descripcionMovimiento}
+
+                      <p className="text-xs text-zinc-300">
+                        <span className="text-zinc-500">
+                          {esRecibido ? 'De: ' : 'A: '}
+                        </span>
+                        <span className="font-medium">{contraparte}</span>
                       </p>
+
+                      {p.rareza && (
+                        <p className="text-[11px] text-zinc-400 truncate">
+                          {p.rareza}
+                        </p>
+                      )}
+
                       {p.notas && (
-                        <p className="text-[11px] text-zinc-500 mt-0.5 truncate">{p.notas}</p>
+                        <p className="text-[11px] text-zinc-500 truncate">
+                          Nota: {p.notas}
+                        </p>
                       )}
                     </div>
                   </div>
@@ -135,21 +251,23 @@ export default function MisPrestamosPage() {
                   </span>
                 </div>
 
-                <div className="flex items-center justify-between gap-2 pt-1 border-t border-zinc-800/80">
-                  {p.foto_url ? (
-                    <a
-                      href={p.foto_url}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="text-xs text-indigo-400 hover:underline"
-                    >
-                      Ver foto
-                    </a>
-                  ) : (
-                    <span className="text-[11px] text-zinc-600">
+                {/* Pie de tarjeta: fecha/foto y botones de acción */}
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-zinc-800/80">
+                  <div className="flex items-center gap-3 text-[11px] text-zinc-500">
+                    <span>
                       {new Date(p.fecha_creacion).toLocaleDateString()}
                     </span>
-                  )}
+                    {p.foto_url && (
+                      <a
+                        href={p.foto_url}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="text-xs text-indigo-400 hover:underline font-medium"
+                      >
+                        Ver foto
+                      </a>
+                    )}
+                  </div>
 
                   {estaActivo && (
                     <div className="flex gap-2">
@@ -157,8 +275,10 @@ export default function MisPrestamosPage() {
                         p.receptor_id === user.id && (
                           <button
                             disabled={procesandoId === p.id}
-                            onClick={() => cambiarEstado(p, 'devolucion_pendiente')}
-                            className="text-xs bg-sky-600 hover:bg-sky-500 disabled:opacity-50 text-white px-3 py-1.5 rounded-lg font-medium"
+                            onClick={() =>
+                              cambiarEstado(p, 'devolucion_pendiente')
+                            }
+                            className="text-xs bg-sky-600 hover:bg-sky-500 disabled:opacity-50 text-white px-3 py-1.5 rounded-lg font-medium transition cursor-pointer"
                           >
                             Ya la devolví a la carpeta
                           </button>
@@ -167,20 +287,32 @@ export default function MisPrestamosPage() {
                         <button
                           disabled={procesandoId === p.id}
                           onClick={() => cambiarEstado(p, 'devuelto')}
-                          className="text-xs bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white px-3 py-1.5 rounded-lg font-medium"
+                          className="text-xs bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white px-3 py-1.5 rounded-lg font-medium transition cursor-pointer"
                         >
                           Marcar como devuelto
                         </button>
                       ) : (
                         <button
                           disabled={procesandoId === p.id}
-                          onClick={() => cambiarEstado(p, 'devolucion_pendiente')}
-                          className="text-xs bg-sky-600 hover:bg-sky-500 disabled:opacity-50 text-white px-3 py-1.5 rounded-lg font-medium"
+                          onClick={() =>
+                            cambiarEstado(p, 'devolucion_pendiente')
+                          }
+                          className="text-xs bg-sky-600 hover:bg-sky-500 disabled:opacity-50 text-white px-3 py-1.5 rounded-lg font-medium transition cursor-pointer"
                         >
                           Avisar devolución
                         </button>
                       )}
                     </div>
+                  )}
+
+                  {puedeConfirmarDevolucion && (
+                    <button
+                      disabled={procesandoId === p.id}
+                      onClick={() => cambiarEstado(p, 'devuelto')}
+                      className="text-xs bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white px-3 py-1.5 rounded-lg font-medium transition cursor-pointer"
+                    >
+                      Confirmar recibido
+                    </button>
                   )}
                 </div>
               </div>
