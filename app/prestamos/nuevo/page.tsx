@@ -12,6 +12,7 @@ import {
 } from '@/types/database';
 import { YgoCardSearch } from '@/components/YgoCardSearch';
 import { RarezaSelector } from '@/components/RarezaSelector';
+import { CantidadInput } from '@/components/CantidadInput';
 import { subirEvidencia } from '@/lib/uploadEvidencia';
 
 interface CartaLista extends DetalleCartaPrestamo {
@@ -40,7 +41,7 @@ export default function NuevoPrestamoExternoPage() {
   // Carta en edición + lista acumulada
   const [carta, setCarta] = useState<YgoCard | null>(null);
   const [rareza, setRareza] = useState('Sin especificar');
-  const [cantidadInput, setCantidadInput] = useState('1');
+  const [cantidad, setCantidad] = useState(1);
   const [listaCartas, setListaCartas] = useState<CartaLista[]>([]);
 
   const [notas, setNotas] = useState('');
@@ -63,7 +64,7 @@ export default function NuevoPrestamoExternoPage() {
       setNombreBaseExterna('');
       setCarta(null);
       setRareza('Sin especificar');
-      setCantidadInput('1');
+      setCantidad(1);
       setListaCartas([]);
       setNotas('');
       setFotoFile(null);
@@ -101,21 +102,11 @@ export default function NuevoPrestamoExternoPage() {
     resetearFormulario(nuevoModo);
   };
 
-  const obtenerCantidadSegura = () => {
-    const num = parseInt(cantidadInput, 10);
-    return Number.isNaN(num) || num < 1 ? 1 : num;
-  };
-
-  const ajustarCantidad = (delta: number) => {
-    const siguiente = Math.max(1, obtenerCantidadSegura() + delta);
-    setCantidadInput(String(siguiente));
-  };
-
   const agregarCartaALista = () => {
     if (!carta) return;
     setError(null);
 
-    const cantidad = obtenerCantidadSegura();
+    const cantidadValida = Math.max(1, cantidad);
     const rarezaLimpia = rareza.trim() || 'Sin especificar';
 
     setListaCartas((prev) => {
@@ -124,7 +115,10 @@ export default function NuevoPrestamoExternoPage() {
       );
       if (idx >= 0) {
         const copia = [...prev];
-        copia[idx] = { ...copia[idx], cantidad: copia[idx].cantidad + cantidad };
+        copia[idx] = {
+          ...copia[idx],
+          cantidad: copia[idx].cantidad + cantidadValida,
+        };
         return copia;
       }
       return [
@@ -135,14 +129,14 @@ export default function NuevoPrestamoExternoPage() {
           card_nombre: carta.name,
           card_imagen_url: carta.card_images[0]?.image_url_small ?? null,
           rareza: rarezaLimpia,
-          cantidad,
+          cantidad: cantidadValida,
         },
       ];
     });
 
     setCarta(null);
     setRareza('Sin especificar');
-    setCantidadInput('1');
+    setCantidad(1);
     setSearchKey((k) => k + 1);
   };
 
@@ -208,7 +202,7 @@ export default function NuevoPrestamoExternoPage() {
           card_nombre: carta.name,
           card_imagen_url: carta.card_images[0]?.image_url_small ?? null,
           rareza: rareza.trim() || 'Sin especificar',
-          cantidad: obtenerCantidadSegura(),
+          cantidad: Math.max(1, cantidad),
         });
       }
 
@@ -438,7 +432,7 @@ export default function NuevoPrestamoExternoPage() {
                   onClick={() => {
                     setCarta(null);
                     setRareza('Sin especificar');
-                    setCantidadInput('1');
+                    setCantidad(1);
                     setSearchKey((k) => k + 1);
                   }}
                   className="text-xs text-zinc-400 hover:text-zinc-200 cursor-pointer"
@@ -450,38 +444,9 @@ export default function NuevoPrestamoExternoPage() {
               <RarezaSelector card={carta} value={rareza} onChange={setRareza} />
 
               <div className="flex items-end gap-2">
-                <div>
+                <div className="w-32 shrink-0">
                   <label className="block text-xs text-zinc-400 mb-1">Cantidad</label>
-                  <div className="flex items-center rounded-lg bg-zinc-800 border border-zinc-700 overflow-hidden">
-                    <button
-                      type="button"
-                      onClick={() => ajustarCantidad(-1)}
-                      className="px-3 py-2 text-sm font-bold text-zinc-300 hover:bg-zinc-700 active:bg-zinc-600 cursor-pointer"
-                      aria-label="Restar cantidad"
-                    >
-                      −
-                    </button>
-                    <input
-                      type="text"
-                      inputMode="numeric"
-                      pattern="[0-9]*"
-                      value={cantidadInput}
-                      onChange={(e) => {
-                        const soloDigitos = e.target.value.replace(/\D/g, '');
-                        setCantidadInput(soloDigitos);
-                      }}
-                      onBlur={() => setCantidadInput(String(obtenerCantidadSegura()))}
-                      className="w-10 text-center bg-transparent py-2 text-sm font-semibold text-zinc-100 focus:outline-none"
-                    />
-                    <button
-                      type="button"
-                      onClick={() => ajustarCantidad(1)}
-                      className="px-3 py-2 text-sm font-bold text-zinc-300 hover:bg-zinc-700 active:bg-zinc-600 cursor-pointer"
-                      aria-label="Sumar cantidad"
-                    >
-                      +
-                    </button>
-                  </div>
+                  <CantidadInput value={cantidad} onChange={setCantidad} />
                 </div>
 
                 <button
