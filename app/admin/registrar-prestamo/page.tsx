@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
 import { supabase } from '@/lib/supabase';
@@ -8,6 +8,8 @@ import { useAuth } from '@/context/AuthContext';
 import { InventarioItem, Perfil, TipoPrestamo, YgoCard } from '@/types/database';
 import { YgoCardSearch } from '@/components/YgoCardSearch';
 import { RarezaSelector } from '@/components/RarezaSelector';
+import { CantidadInput } from '@/components/CantidadInput';
+import { AvisoBanner, AvisoData } from '@/components/AvisoBanner';
 import { subirEvidencia } from '@/lib/uploadEvidencia';
 
 interface CartaLoteAdmin {
@@ -16,6 +18,7 @@ interface CartaLoteAdmin {
   base_id: string | null;
   base_nombre?: string | null;
   origen?: string;
+  stock_max?: number;
   card_id: number;
   card_nombre: string;
   card_imagen_url: string | null;
@@ -40,6 +43,7 @@ function etiquetaOrigen(item: InventarioItem) {
 export default function AdminRegistrarPrestamoPage() {
   const { user, esAdmin, loading } = useAuth();
   const router = useRouter();
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const [perfiles, setPerfiles] = useState<Perfil[]>([]);
   const [inventario, setInventario] = useState<InventarioItem[]>([]);
@@ -50,7 +54,7 @@ export default function AdminRegistrarPrestamoPage() {
   const [receptorId, setReceptorId] = useState('');
   const [nombreExterno, setNombreExterno] = useState('');
 
-  // Selección actual desde inventario (carpeta_a_jugador)
+  // Selección actual desde inventario (carpeta_a_jugador / carpeta_a_externo)
   const [filtroInv, setFiltroInv] = useState('');
   const [inventarioId, setInventarioId] = useState('');
 
@@ -70,12 +74,43 @@ export default function AdminRegistrarPrestamoPage() {
   const [searchKey, setSearchKey] = useState(0);
 
   const [guardando, setGuardando] = useState(false);
-  const [aviso, setAviso] = useState<{ tipo: 'ok' | 'err'; texto: string } | null>(null);
+  const [aviso, setAviso] = useState<AvisoData | null>(null);
 
-  // Inicializar fecha local en cliente (compatible con Cache Components de Next.js 16)
+  const usaInventario = tipo === 'carpeta_a_jugador' || tipo === 'carpeta_a_externo';
+  const requiereExterno =
+    tipo === 'carpeta_a_externo' ||
+    tipo === 'a_externo' ||
+    tipo === 'externo_a_jugador' ||
+    tipo === 'externo_a_carpeta';
+
+  const resetearFormulario = useCallback(
+    (tipoInicial: TipoPrestamo = 'carpeta_a_jugador') => {
+      setTipo(tipoInicial);
+      setPrestadorId('');
+      setReceptorId('');
+      setNombreExterno('');
+      setFiltroInv('');
+      setInventarioId('');
+      setCartaLibre(null);
+      setRarezaLibre('Sin especificar');
+      setCantidad(1);
+      setListaCartas([]);
+      setFechaOriginal(obtenerFechaHoyLocal());
+      setNotas('');
+      setFotoFile(null);
+      if (fileInputRef.current) {
+        fileInputRef.current.value = '';
+      }
+      setSearchKey((k) => k + 1);
+      setFormKey((k) => k + 1);
+    },
+    []
+  );
+
+  // Resetea siempre al entrar en la vista (evita datos retenidos al volver de otra ruta)
   useEffect(() => {
-    setFechaOriginal(obtenerFechaHoyLocal());
-  }, []);
+    resetearFormulario();
+  }, [resetearFormulario]);
 
   const cargarDatos = useCallback(async () => {
     const [resPerfiles, resInv] = await Promise.all([
@@ -99,23 +134,6 @@ export default function AdminRegistrarPrestamoPage() {
     }
   }, [loading, user, esAdmin, router, cargarDatos]);
 
-  const resetearFormulario = () => {
-    setPrestadorId('');
-    setReceptorId('');
-    setNombreExterno('');
-    setFiltroInv('');
-    setInventarioId('');
-    setCartaLibre(null);
-    setRarezaLibre('Sin especificar');
-    setCantidad(1);
-    setListaCartas([]);
-    setFechaOriginal(obtenerFechaHoyLocal());
-    setNotas('');
-    setFotoFile(null);
-    setSearchKey((k) => k + 1);
-    setFormKey((k) => k + 1);
-  };
-
   const inventarioFiltrado = useMemo(() => {
     const q = filtroInv.trim().toLowerCase();
     if (!q) return inventario;
@@ -133,7 +151,6 @@ export default function AdminRegistrarPrestamoPage() {
     [inventario, inventarioId]
   );
 
-  // Stock restante considerando lo que ya se agregó a la lista temporal
   const stockRestanteSeleccionado = useMemo(() => {
     if (!itemSeleccionado) return 0;
     const yaEnLista = listaCartas
@@ -146,7 +163,8 @@ export default function AdminRegistrarPrestamoPage() {
     if (!itemSeleccionado) return;
     setAviso(null);
 
-    if (cantidad > stockRestanteSeleccionado) {
+    const cantidadValida = Math.max(1, cantidad);
+    if (cantidadValida > stockRestanteSeleccionado) {
       setAviso({
         tipo: 'err',
         texto: `Solo quedan ${stockRestanteSeleccionado} copias disponibles para añadir de ${itemSeleccionado.nombre}.`,
@@ -158,7 +176,7 @@ export default function AdminRegistrarPrestamoPage() {
       const idx = prev.findIndex((c) => c.inventario_id === itemSeleccionado.id);
       if (idx >= 0) {
         const copia = [...prev];
-        copia[idx] = { ...copia[idx], cantidad: copia[idx].cantidad + cantidad };
+        copia[idx] = { ...copia[idx], cantidad: copia[idx].cantidad + cantidadValida };
         return copia;
       }
       return [
@@ -169,11 +187,12 @@ export default function AdminRegistrarPrestamoPage() {
           base_id: itemSeleccionado.base_id,
           base_nombre: itemSeleccionado.base?.nombre ?? null,
           origen: etiquetaOrigen(itemSeleccionado),
+          stock_max: itemSeleccionado.stock_disponible,
           card_id: itemSeleccionado.card_id,
           card_nombre: itemSeleccionado.nombre,
           card_imagen_url: itemSeleccionado.imagen_url,
           rareza: itemSeleccionado.set_code_rareza,
-          cantidad,
+          cantidad: cantidadValida,
         },
       ];
     });
@@ -186,6 +205,7 @@ export default function AdminRegistrarPrestamoPage() {
   const agregarCartaLibre = () => {
     if (!cartaLibre) return;
     setAviso(null);
+    const cantidadValida = Math.max(1, cantidad);
     const rarezaLimpia = rarezaLibre.trim() || 'Sin especificar';
 
     setListaCartas((prev) => {
@@ -194,7 +214,7 @@ export default function AdminRegistrarPrestamoPage() {
       );
       if (idx >= 0) {
         const copia = [...prev];
-        copia[idx] = { ...copia[idx], cantidad: copia[idx].cantidad + cantidad };
+        copia[idx] = { ...copia[idx], cantidad: copia[idx].cantidad + cantidadValida };
         return copia;
       }
       return [
@@ -207,7 +227,7 @@ export default function AdminRegistrarPrestamoPage() {
           card_nombre: cartaLibre.name,
           card_imagen_url: cartaLibre.card_images[0]?.image_url_small ?? null,
           rareza: rarezaLimpia,
-          cantidad,
+          cantidad: cantidadValida,
         },
       ];
     });
@@ -216,6 +236,19 @@ export default function AdminRegistrarPrestamoPage() {
     setRarezaLibre('Sin especificar');
     setCantidad(1);
     setSearchKey((k) => k + 1);
+  };
+
+  const cambiarCantidadEnLista = (uid: string, delta: number) => {
+    setListaCartas((prev) =>
+      prev.map((c) => {
+        if (c.uid !== uid) return c;
+        let siguiente = Math.max(1, c.cantidad + delta);
+        if (typeof c.stock_max === 'number') {
+          siguiente = Math.min(c.stock_max, siguiente);
+        }
+        return { ...c, cantidad: siguiente };
+      })
+    );
   };
 
   const quitarCarta = (uid: string) => {
@@ -229,9 +262,11 @@ export default function AdminRegistrarPrestamoPage() {
     setGuardando(true);
 
     try {
-      // Validar partes involucradas
       if (tipo === 'carpeta_a_jugador' && !receptorId) {
         throw new Error('Selecciona el jugador que tiene las cartas.');
+      }
+      if (tipo === 'carpeta_a_externo' && !nombreExterno.trim()) {
+        throw new Error('Escribe el nombre del jugador externo que recibió las cartas.');
       }
       if (tipo === 'entre_jugadores') {
         if (!prestadorId || !receptorId) {
@@ -247,11 +282,15 @@ export default function AdminRegistrarPrestamoPage() {
       if (tipo === 'externo_a_jugador' && (!receptorId || !nombreExterno.trim())) {
         throw new Error('Indica el nombre del externo y el jugador del equipo.');
       }
+      if (tipo === 'externo_a_carpeta' && !nombreExterno.trim()) {
+        throw new Error('Indica el nombre del jugador externo que prestó las cartas.');
+      }
 
-      // Incluir carta actualmente seleccionada si el admin olvidó pulsar "+ Añadir"
       const cartasFinales: CartaLoteAdmin[] = [...listaCartas];
-      if (tipo === 'carpeta_a_jugador' && itemSeleccionado) {
-        if (cantidad > stockRestanteSeleccionado) {
+      const cantidadValida = Math.max(1, cantidad);
+
+      if (usaInventario && itemSeleccionado) {
+        if (cantidadValida > stockRestanteSeleccionado) {
           throw new Error(
             `Solo hay ${stockRestanteSeleccionado} copias disponibles de ${itemSeleccionado.nombre}.`
           );
@@ -260,7 +299,7 @@ export default function AdminRegistrarPrestamoPage() {
         if (idx >= 0) {
           cartasFinales[idx] = {
             ...cartasFinales[idx],
-            cantidad: cartasFinales[idx].cantidad + cantidad,
+            cantidad: cartasFinales[idx].cantidad + cantidadValida,
           };
         } else {
           cartasFinales.push({
@@ -269,14 +308,15 @@ export default function AdminRegistrarPrestamoPage() {
             base_id: itemSeleccionado.base_id,
             base_nombre: itemSeleccionado.base?.nombre ?? null,
             origen: etiquetaOrigen(itemSeleccionado),
+            stock_max: itemSeleccionado.stock_disponible,
             card_id: itemSeleccionado.card_id,
             card_nombre: itemSeleccionado.nombre,
             card_imagen_url: itemSeleccionado.imagen_url,
             rareza: itemSeleccionado.set_code_rareza,
-            cantidad,
+            cantidad: cantidadValida,
           });
         }
-      } else if (tipo !== 'carpeta_a_jugador' && cartaLibre) {
+      } else if (!usaInventario && cartaLibre) {
         cartasFinales.push({
           uid: crypto.randomUUID(),
           inventario_id: null,
@@ -285,7 +325,7 @@ export default function AdminRegistrarPrestamoPage() {
           card_nombre: cartaLibre.name,
           card_imagen_url: cartaLibre.card_images[0]?.image_url_small ?? null,
           rareza: rarezaLibre.trim() || 'Sin especificar',
-          cantidad,
+          cantidad: cantidadValida,
         });
       }
 
@@ -304,13 +344,21 @@ export default function AdminRegistrarPrestamoPage() {
 
       const loteId = cartasFinales.length > 1 ? crypto.randomUUID() : null;
 
+      const prestadorFinal =
+        tipo === 'entre_jugadores' || tipo === 'a_externo' ? prestadorId : null;
+      const receptorFinal =
+        tipo === 'carpeta_a_jugador' ||
+        tipo === 'entre_jugadores' ||
+        tipo === 'externo_a_jugador'
+          ? receptorId
+          : null;
+      const externoFinal = requiereExterno ? nombreExterno.trim() : null;
+
       const filas = cartasFinales.map((c) => ({
         tipo,
-        prestador_id:
-          tipo === 'carpeta_a_jugador' || tipo === 'externo_a_jugador' ? null : prestadorId,
-        receptor_id: tipo === 'a_externo' ? null : receptorId,
-        nombre_externo:
-          tipo === 'a_externo' || tipo === 'externo_a_jugador' ? nombreExterno.trim() : null,
+        prestador_id: prestadorFinal,
+        receptor_id: receptorFinal,
+        nombre_externo: externoFinal,
         inventario_id: c.inventario_id,
         base_id: c.base_id,
         lote_id: loteId,
@@ -333,7 +381,6 @@ export default function AdminRegistrarPrestamoPage() {
 
       if (errInsert) throw errInsert;
 
-      // Dejar constancia en auditoria_logs por cada fila creada
       if (creados && creados.length > 0) {
         const logs = creados.map((p) => ({
           prestamo_id: p.id,
@@ -371,8 +418,7 @@ export default function AdminRegistrarPrestamoPage() {
   }
 
   const totalEnLote =
-    listaCartas.length +
-    (tipo === 'carpeta_a_jugador' ? (itemSeleccionado ? 1 : 0) : cartaLibre ? 1 : 0);
+    listaCartas.length + (usaInventario ? (itemSeleccionado ? 1 : 0) : cartaLibre ? 1 : 0);
 
   return (
     <main className="max-w-2xl mx-auto p-4 space-y-4 pb-20">
@@ -380,7 +426,7 @@ export default function AdminRegistrarPrestamoPage() {
         <div>
           <h1 className="text-lg font-bold">Registrar préstamo existente</h1>
           <p className="text-xs text-zinc-400">
-            Carga una o varias cartas del Google Sheet ya auditadas y con su fecha original
+            Carga una o varias cartas ya auditadas y con su fecha original
           </p>
         </div>
         <Link
@@ -391,17 +437,7 @@ export default function AdminRegistrarPrestamoPage() {
         </Link>
       </div>
 
-      {aviso && (
-        <div
-          className={`text-xs p-3 rounded-lg border ${
-            aviso.tipo === 'ok'
-              ? 'bg-emerald-950/60 border-emerald-800 text-emerald-300'
-              : 'bg-red-950/60 border-red-800 text-red-300'
-          }`}
-        >
-          {aviso.texto}
-        </div>
-      )}
+      <AvisoBanner aviso={aviso} onClose={() => setAviso(null)} />
 
       <form
         key={formKey}
@@ -415,25 +451,17 @@ export default function AdminRegistrarPrestamoPage() {
           <select
             value={tipo}
             onChange={(e) => {
-              setTipo(e.target.value as TipoPrestamo);
-              setPrestadorId('');
-              setReceptorId('');
-              setNombreExterno('');
-              setFiltroInv('');
-              setInventarioId('');
-              setCartaLibre(null);
-              setRarezaLibre('Sin especificar');
-              setListaCartas([]);
-              setCantidad(1);
-              setSearchKey((k) => k + 1);
               setAviso(null);
+              resetearFormulario(e.target.value as TipoPrestamo);
             }}
             className="w-full rounded-lg bg-zinc-800 border border-zinc-700 px-3 py-2 text-sm"
           >
             <option value="carpeta_a_jugador">Carpeta → Jugador del equipo</option>
+            <option value="carpeta_a_externo">Carpeta → Jugador externo</option>
             <option value="entre_jugadores">Entre jugadores del equipo</option>
             <option value="a_externo">Jugador del equipo → Externo</option>
             <option value="externo_a_jugador">Externo → Jugador del equipo</option>
+            <option value="externo_a_carpeta">Externo → Carpeta del equipo</option>
           </select>
         </div>
 
@@ -481,9 +509,21 @@ export default function AdminRegistrarPrestamoPage() {
             </div>
           )}
 
-          {(tipo === 'a_externo' || tipo === 'externo_a_jugador') && (
-            <div>
-              <label className="block text-xs text-zinc-400 mb-1">Nombre del externo</label>
+          {requiereExterno && (
+            <div
+              className={
+                tipo === 'carpeta_a_externo' || tipo === 'externo_a_carpeta'
+                  ? 'sm:col-span-2'
+                  : ''
+              }
+            >
+              <label className="block text-xs text-zinc-400 mb-1">
+                {tipo === 'carpeta_a_externo'
+                  ? 'Jugador externo que recibe de la carpeta'
+                  : tipo === 'externo_a_carpeta'
+                  ? 'Jugador externo que presta a la carpeta'
+                  : 'Nombre del externo'}
+              </label>
               <input
                 type="text"
                 required
@@ -498,7 +538,7 @@ export default function AdminRegistrarPrestamoPage() {
 
         {/* Selección de cartas */}
         <div className="space-y-3 bg-zinc-800/30 border border-zinc-800 rounded-xl p-3.5">
-          {tipo === 'carpeta_a_jugador' ? (
+          {usaInventario ? (
             <div className="space-y-2.5">
               <label className="block text-xs text-zinc-400">
                 Añadir cartas del inventario ({inventarioFiltrado.length} con stock)
@@ -563,24 +603,22 @@ export default function AdminRegistrarPrestamoPage() {
                   </div>
 
                   <div className="flex items-end gap-2">
-                    <div className="w-28">
+                    <div className="w-32 shrink-0">
                       <label className="block text-xs text-zinc-400 mb-1">
                         Cant. (máx. {stockRestanteSeleccionado})
                       </label>
-                      <input
-                        type="number"
+                      <CantidadInput
+                        value={cantidad}
                         min={1}
                         max={Math.max(1, stockRestanteSeleccionado)}
-                        value={cantidad}
-                        onChange={(e) => setCantidad(Math.max(1, Number(e.target.value)))}
-                        className="w-full rounded-lg bg-zinc-800 border border-zinc-700 px-3 py-2 text-sm"
+                        onChange={setCantidad}
                       />
                     </div>
                     <button
                       type="button"
                       disabled={stockRestanteSeleccionado <= 0}
                       onClick={agregarCartaCarpeta}
-                      className="flex-1 bg-zinc-700 hover:bg-zinc-600 disabled:opacity-40 text-zinc-100 text-xs font-semibold py-2.5 px-3 rounded-lg transition"
+                      className="flex-1 bg-zinc-700 hover:bg-zinc-600 disabled:opacity-40 text-zinc-100 text-xs font-semibold py-2.5 px-3 rounded-lg transition cursor-pointer"
                     >
                       + Añadir a la lista
                     </button>
@@ -614,7 +652,7 @@ export default function AdminRegistrarPrestamoPage() {
                         setCantidad(1);
                         setSearchKey((k) => k + 1);
                       }}
-                      className="text-xs text-zinc-400 hover:text-zinc-200"
+                      className="text-xs text-zinc-400 hover:text-zinc-200 cursor-pointer"
                     >
                       Quitar
                     </button>
@@ -627,20 +665,14 @@ export default function AdminRegistrarPrestamoPage() {
                   />
 
                   <div className="flex items-end gap-2">
-                    <div className="w-24">
+                    <div className="w-32 shrink-0">
                       <label className="block text-xs text-zinc-400 mb-1">Cantidad</label>
-                      <input
-                        type="number"
-                        min={1}
-                        value={cantidad}
-                        onChange={(e) => setCantidad(Math.max(1, Number(e.target.value)))}
-                        className="w-full rounded-lg bg-zinc-800 border border-zinc-700 px-3 py-2 text-sm"
-                      />
+                      <CantidadInput value={cantidad} onChange={setCantidad} />
                     </div>
                     <button
                       type="button"
                       onClick={agregarCartaLibre}
-                      className="flex-1 bg-zinc-700 hover:bg-zinc-600 text-zinc-100 text-xs font-semibold py-2.5 px-3 rounded-lg transition"
+                      className="flex-1 bg-zinc-700 hover:bg-zinc-600 text-zinc-100 text-xs font-semibold py-2.5 px-3 rounded-lg transition cursor-pointer"
                     >
                       + Añadir a la lista
                     </button>
@@ -680,13 +712,32 @@ export default function AdminRegistrarPrestamoPage() {
                       </p>
                     </div>
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => quitarCarta(c.uid)}
-                    className="text-xs text-red-400 hover:text-red-300 px-2 py-1 shrink-0"
-                  >
-                    Eliminar
-                  </button>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => cambiarCantidadEnLista(c.uid, -1)}
+                      aria-label="Restar copia"
+                      className="w-6 h-6 rounded bg-zinc-800 hover:bg-zinc-700 text-xs font-bold text-zinc-200 cursor-pointer"
+                    >
+                      −
+                    </button>
+                    <button
+                      type="button"
+                      disabled={typeof c.stock_max === 'number' && c.cantidad >= c.stock_max}
+                      onClick={() => cambiarCantidadEnLista(c.uid, 1)}
+                      aria-label="Sumar copia"
+                      className="w-6 h-6 rounded bg-zinc-800 hover:bg-zinc-700 disabled:opacity-40 text-xs font-bold text-zinc-200 cursor-pointer"
+                    >
+                      +
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => quitarCarta(c.uid)}
+                      className="text-xs text-red-400 hover:text-red-300 px-1.5 py-1 cursor-pointer"
+                    >
+                      Eliminar
+                    </button>
+                  </div>
                 </div>
               ))}
             </div>
@@ -711,6 +762,7 @@ export default function AdminRegistrarPrestamoPage() {
             Capture / Foto de constancia (opcional)
           </label>
           <input
+            ref={fileInputRef}
             type="file"
             accept="image/*"
             onChange={(e) => setFotoFile(e.target.files?.[0] ?? null)}
@@ -732,7 +784,7 @@ export default function AdminRegistrarPrestamoPage() {
         <button
           type="submit"
           disabled={guardando}
-          className="w-full bg-amber-600 hover:bg-amber-500 disabled:opacity-50 text-white text-sm font-medium py-2.5 rounded-lg transition"
+          className="w-full bg-amber-600 hover:bg-amber-500 disabled:opacity-50 text-white text-sm font-medium py-2.5 rounded-lg transition cursor-pointer"
         >
           {guardando
             ? 'Registrando...'

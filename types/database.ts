@@ -81,9 +81,11 @@ export interface YgoCard {
 
 export type TipoPrestamo =
   | 'carpeta_a_jugador'
+  | 'carpeta_a_externo'
   | 'entre_jugadores'
   | 'a_externo'
-  | 'externo_a_jugador';
+  | 'externo_a_jugador'
+  | 'externo_a_carpeta';
 
 export type EstadoPrestamo =
   | 'activo_sin_auditar'

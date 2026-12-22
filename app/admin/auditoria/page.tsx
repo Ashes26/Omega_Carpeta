@@ -2,12 +2,58 @@
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useRouter } from 'next/navigation';
+import Link from 'next/link';
 import { supabase } from '@/lib/supabase';
 import { useAuth } from '@/context/AuthContext';
-import { AuditoriaLog, EstadoPrestamo, Prestamo } from '@/types/database';
-import Link from 'next/link';
+import {
+  AuditoriaLog,
+  EstadoPrestamo,
+  Perfil,
+  Prestamo,
+  TipoPrestamo,
+} from '@/types/database';
+import { AvisoBanner, AvisoData } from '@/components/AvisoBanner';
 
 type TabAuditoria = 'por_verificar' | 'devoluciones' | 'activos' | 'logs';
+
+const ETIQUETA_TIPO: Record<TipoPrestamo, { texto: string; clase: string }> = {
+  carpeta_a_jugador: {
+    texto: 'Carpeta → Jugador',
+    clase: 'bg-indigo-950 text-indigo-300 border-indigo-800',
+  },
+  carpeta_a_externo: {
+    texto: 'Carpeta → Externo',
+    clase: 'bg-purple-950 text-purple-300 border-purple-800',
+  },
+  entre_jugadores: {
+    texto: 'Entre jugadores',
+    clase: 'bg-teal-950 text-teal-300 border-teal-800',
+  },
+  a_externo: {
+    texto: 'Jugador → Externo',
+    clase: 'bg-amber-950 text-amber-300 border-amber-800',
+  },
+  externo_a_jugador: {
+    texto: 'Externo → Jugador',
+    clase: 'bg-sky-950 text-sky-300 border-sky-800',
+  },
+  externo_a_carpeta: {
+    texto: 'Externo → Carpeta',
+    clase: 'bg-emerald-950 text-emerald-300 border-emerald-800',
+  },
+};
+
+function esPrestamoDeCarpeta(tipo: TipoPrestamo) {
+  return tipo === 'carpeta_a_jugador' || tipo === 'carpeta_a_externo';
+}
+
+function obtenerFechaLocalYMD(iso: string) {
+  const d = new Date(iso);
+  const yyyy = d.getFullYear();
+  const mm = String(d.getMonth() + 1).padStart(2, '0');
+  const dd = String(d.getDate()).padStart(2, '0');
+  return `${yyyy}-${mm}-${dd}`;
+}
 
 export default function AdminAuditoriaPage() {
   const { user, esAdmin, loading } = useAuth();
@@ -16,8 +62,17 @@ export default function AdminAuditoriaPage() {
   const [tab, setTab] = useState<TabAuditoria>('por_verificar');
   const [prestamos, setPrestamos] = useState<Prestamo[]>([]);
   const [logs, setLogs] = useState<AuditoriaLog[]>([]);
+  const [perfiles, setPerfiles] = useState<Perfil[]>([]);
   const [procesando, setProcesando] = useState<string | null>(null);
-  const [aviso, setAviso] = useState<{ tipo: 'ok' | 'err'; texto: string } | null>(null);
+  const [aviso, setAviso] = useState<AvisoData | null>(null);
+  const [expandidos, setExpandidos] = useState<Record<string, boolean>>({});
+
+  // Filtros para la pestaña de Activos (mismo estilo que Historial Logs)
+  const [filtroActivoCarta, setFiltroActivoCarta] = useState('');
+  const [filtroActivoReceptor, setFiltroActivoReceptor] = useState('');
+  const [filtroActivoPrestador, setFiltroActivoPrestador] = useState('');
+  const [filtroActivoFechaDesde, setFiltroActivoFechaDesde] = useState('');
+  const [filtroActivoFechaHasta, setFiltroActivoFechaHasta] = useState('');
 
   // Filtros para la pestaña de Historial Logs
   const [filtroCarta, setFiltroCarta] = useState('');
@@ -26,11 +81,11 @@ export default function AdminAuditoriaPage() {
   const [filtroFechaDesde, setFiltroFechaDesde] = useState('');
   const [filtroFechaHasta, setFiltroFechaHasta] = useState('');
 
-  // Estado para indicar si se está ejecutando la limpieza de fotos
+  // Estado para limpieza de fotos
   const [limpiandoFotos, setLimpiandoFotos] = useState(false);
 
   const cargarDatos = useCallback(async () => {
-    const [resPrestamos, resLogs] = await Promise.all([
+    const [resPrestamos, resLogs, resPerfiles] = await Promise.all([
       supabase
         .from('prestamos')
         .select(
@@ -56,10 +111,12 @@ export default function AdminAuditoriaPage() {
         )
         .order('created_at', { ascending: false })
         .limit(200),
+      supabase.from('perfiles').select('*').order('nombre'),
     ]);
 
     if (resPrestamos.data) setPrestamos(resPrestamos.data as Prestamo[]);
     if (resLogs.data) setLogs(resLogs.data as AuditoriaLog[]);
+    if (resPerfiles.data) setPerfiles(resPerfiles.data as Perfil[]);
   }, []);
 
   useEffect(() => {
@@ -72,15 +129,21 @@ export default function AdminAuditoriaPage() {
 
   const mostrarAviso = (tipo: 'ok' | 'err', texto: string) => {
     setAviso({ tipo, texto });
-    setTimeout(() => setAviso(null), 4000);
   };
 
-  // Devuelve el nombre legible de la(s) persona(s) involucradas en el préstamo del log
+  const cambiarTab = (nuevaTab: TabAuditoria) => {
+    setTab(nuevaTab);
+    setAviso(null);
+  };
+
   const obtenerPersonaLog = (log: AuditoriaLog): string => {
     const p = log.prestamo;
     if (!p) return 'Sin datos';
     if (p.tipo === 'carpeta_a_jugador') {
-      return p.receptor?.nombre ?? p.creador?.nombre ?? 'Jugador';
+      return `Carpeta → ${p.receptor?.nombre ?? p.creador?.nombre ?? 'Jugador'}`;
+    }
+    if (p.tipo === 'carpeta_a_externo') {
+      return `Carpeta → ${p.nombre_externo ?? 'Externo'}`;
     }
     if (p.tipo === 'entre_jugadores') {
       return `${p.prestador?.nombre ?? 'Jugador'} → ${p.receptor?.nombre ?? 'Jugador'}`;
@@ -88,10 +151,49 @@ export default function AdminAuditoriaPage() {
     if (p.tipo === 'a_externo') {
       return `${p.prestador?.nombre ?? 'Jugador'} → ${p.nombre_externo ?? 'Externo'}`;
     }
+    if (p.tipo === 'externo_a_carpeta') {
+      return `${p.nombre_externo ?? 'Externo'} → Carpeta`;
+    }
     return `${p.nombre_externo ?? 'Externo'} → ${p.receptor?.nombre ?? 'Jugador'}`;
   };
 
-  // Lista única de admins que aparecen en los logs para el desplegable
+  const descripcionPartes = (p: Prestamo) => {
+    if (p.tipo === 'carpeta_a_jugador') return `Carpeta → ${p.receptor?.nombre ?? 'Jugador'}`;
+    if (p.tipo === 'carpeta_a_externo') return `Carpeta → ${p.nombre_externo ?? 'Externo'} (Externo)`;
+    if (p.tipo === 'entre_jugadores') {
+      return `${p.prestador?.nombre ?? 'Jugador'} → ${p.receptor?.nombre ?? 'Jugador'}`;
+    }
+    if (p.tipo === 'a_externo') {
+      return `${p.prestador?.nombre ?? 'Jugador'} → ${p.nombre_externo ?? 'Externo'} (Externo)`;
+    }
+    if (p.tipo === 'externo_a_carpeta') {
+      return `${p.nombre_externo ?? 'Externo'} (Externo) → Carpeta`;
+    }
+    return `${p.nombre_externo ?? 'Externo'} (Externo) → ${p.receptor?.nombre ?? 'Jugador'}`;
+  };
+
+  const textoBotonConfirmarDevolucion = (p: Prestamo, esLote: boolean) => {
+    if (esPrestamoDeCarpeta(p.tipo)) {
+      return esLote ? 'Confirmar todo en carpeta' : 'Confirmar en carpeta';
+    }
+    if (p.tipo === 'entre_jugadores') {
+      const destino = p.prestador?.nombre ?? 'prestador';
+      return esLote
+        ? `Confirmar lote devuelto a ${destino}`
+        : `Confirmar devuelto a ${destino}`;
+    }
+    if (p.tipo === 'a_externo') {
+      const externo = p.nombre_externo ?? 'externo';
+      return esLote
+        ? `Confirmar lote recibido de ${externo}`
+        : `Confirmar recibido de ${externo}`;
+    }
+    const externo = p.nombre_externo ?? 'externo';
+    return esLote
+      ? `Confirmar lote devuelto a ${externo}`
+      : `Confirmar devuelto a ${externo}`;
+  };
+
   const adminsUnicos = useMemo(() => {
     const set = new Set<string>();
     for (const log of logs) {
@@ -100,7 +202,6 @@ export default function AdminAuditoriaPage() {
     return Array.from(set).sort();
   }, [logs]);
 
-  // Logs filtrados por carta, persona, admin y rango de fecha
   const logsFiltrados = useMemo(() => {
     const qCarta = filtroCarta.trim().toLowerCase();
     const qPersona = filtroPersona.trim().toLowerCase();
@@ -126,13 +227,7 @@ export default function AdminAuditoriaPage() {
       }
 
       if (filtroFechaDesde || filtroFechaHasta) {
-        // Fecha local YYYY-MM-DD para comparar exactamente con el input type="date"
-        const d = new Date(log.created_at);
-        const yyyy = d.getFullYear();
-        const mm = String(d.getMonth() + 1).padStart(2, '0');
-        const dd = String(d.getDate()).padStart(2, '0');
-        const fechaLocal = `${yyyy}-${mm}-${dd}`;
-
+        const fechaLocal = obtenerFechaLocalYMD(log.created_at);
         if (filtroFechaDesde && fechaLocal < filtroFechaDesde) return false;
         if (filtroFechaHasta && fechaLocal > filtroFechaHasta) return false;
       }
@@ -148,6 +243,89 @@ export default function AdminAuditoriaPage() {
     setFiltroFechaDesde('');
     setFiltroFechaHasta('');
   };
+
+  const limpiarFiltrosActivos = () => {
+    setFiltroActivoCarta('');
+    setFiltroActivoReceptor('');
+    setFiltroActivoPrestador('');
+    setFiltroActivoFechaDesde('');
+    setFiltroActivoFechaHasta('');
+  };
+
+  const porVerificar = useMemo(
+    () => prestamos.filter((p) => p.estado === 'activo_sin_auditar'),
+    [prestamos]
+  );
+  const devoluciones = useMemo(
+    () => prestamos.filter((p) => p.estado === 'devolucion_pendiente'),
+    [prestamos]
+  );
+  const activos = useMemo(
+    () => prestamos.filter((p) => p.estado === 'activo_auditado'),
+    [prestamos]
+  );
+
+  const activosFiltrados = useMemo(() => {
+    const q = filtroActivoCarta.trim().toLowerCase();
+
+    return activos.filter((p) => {
+      if (q) {
+        const enCarta = (p.card_nombre ?? '').toLowerCase().includes(q);
+        const enBase = (p.base?.nombre ?? '').toLowerCase().includes(q);
+        const enRareza = (p.rareza ?? '').toLowerCase().includes(q);
+        const enNotas = (p.notas ?? '').toLowerCase().includes(q);
+        const enDetalle = Array.isArray(p.detalle_cartas)
+          ? p.detalle_cartas.some((c) => c.card_nombre.toLowerCase().includes(q))
+          : false;
+
+        if (!enCarta && !enBase && !enRareza && !enNotas && !enDetalle) {
+          return false;
+        }
+      }
+
+      // Filtro: quién tiene el préstamo (Receptor)
+      if (filtroActivoReceptor === '__CARPETA__') {
+        if (p.tipo !== 'externo_a_carpeta') return false;
+      } else if (filtroActivoReceptor === '__EXTERNOS__') {
+        if (p.tipo !== 'carpeta_a_externo' && p.tipo !== 'a_externo') return false;
+      } else if (filtroActivoReceptor) {
+        if (p.receptor_id !== filtroActivoReceptor) return false;
+      }
+
+      // Filtro: quién lo prestó (Prestador)
+      if (filtroActivoPrestador === '__CARPETA__') {
+        if (p.tipo !== 'carpeta_a_jugador' && p.tipo !== 'carpeta_a_externo') return false;
+      } else if (filtroActivoPrestador === '__EXTERNOS__') {
+        if (p.tipo !== 'externo_a_jugador' && p.tipo !== 'externo_a_carpeta') return false;
+      } else if (filtroActivoPrestador) {
+        if (p.prestador_id !== filtroActivoPrestador) return false;
+      }
+
+      // Filtro: rango de fechas
+      if (filtroActivoFechaDesde || filtroActivoFechaHasta) {
+        const fechaLocal = obtenerFechaLocalYMD(p.fecha_creacion);
+        if (filtroActivoFechaDesde && fechaLocal < filtroActivoFechaDesde) return false;
+        if (filtroActivoFechaHasta && fechaLocal > filtroActivoFechaHasta) return false;
+      }
+
+      return true;
+    });
+  }, [
+    activos,
+    filtroActivoCarta,
+    filtroActivoReceptor,
+    filtroActivoPrestador,
+    filtroActivoFechaDesde,
+    filtroActivoFechaHasta,
+  ]);
+
+  const hayFiltrosActivosTab = Boolean(
+    filtroActivoCarta.trim() ||
+      filtroActivoReceptor ||
+      filtroActivoPrestador ||
+      filtroActivoFechaDesde ||
+      filtroActivoFechaHasta
+  );
 
   const procesarPrestamos = async (
     items: Prestamo[],
@@ -197,7 +375,6 @@ export default function AdminAuditoriaPage() {
   };
 
   const descargarArchivoCSV = (nombreArchivo: string, encabezados: string[], filas: string[][]) => {
-    // \uFEFF (BOM UTF-8) garantiza que Excel muestre bien tildes y ñ
     const contenido =
       '\uFEFF' +
       [encabezados, ...filas]
@@ -223,7 +400,15 @@ export default function AdminAuditoriaPage() {
         mostrarAviso('err', 'No hay registros en el historial para exportar.');
         return;
       }
-      const encabezados = ['Fecha', 'Admin', 'Acción', 'Carta/Base', 'Cantidad', 'Jugador/Partes', 'Nota'];
+      const encabezados = [
+        'Fecha',
+        'Admin',
+        'Acción',
+        'Carta/Base',
+        'Cantidad',
+        'Jugador/Partes',
+        'Nota',
+      ];
       const filas = logsFiltrados.map((log) => [
         new Date(log.created_at).toLocaleString(),
         log.admin?.nombre ?? 'Admin',
@@ -238,7 +423,8 @@ export default function AdminAuditoriaPage() {
       return;
     }
 
-    if (prestamos.length === 0) {
+    const origen = tab === 'activos' && hayFiltrosActivosTab ? activosFiltrados : prestamos;
+    if (origen.length === 0) {
       mostrarAviso('err', 'No hay préstamos activos o pendientes para exportar.');
       return;
     }
@@ -254,24 +440,36 @@ export default function AdminAuditoriaPage() {
       'Estado',
       'Notas',
     ];
-    const filas = prestamos.map((p) => [
-      new Date(p.fecha_creacion).toLocaleString(),
-      p.tipo,
-      p.card_nombre ?? p.base?.nombre ?? '',
-      p.rareza ?? '',
-      String(p.cantidad),
-      p.tipo === 'carpeta_a_jugador'
-        ? 'CARPETA'
-        : p.tipo === 'externo_a_jugador'
-        ? p.nombre_externo ?? 'Externo'
-        : p.prestador?.nombre ?? '',
-      p.tipo === 'a_externo' ? p.nombre_externo ?? 'Externo' : p.receptor?.nombre ?? '',
-      p.estado,
-      p.notas ?? '',
-    ]);
+    const filas = origen.map((p) => {
+      const prestador =
+        p.tipo === 'carpeta_a_jugador' || p.tipo === 'carpeta_a_externo'
+          ? 'CARPETA'
+          : p.tipo === 'externo_a_jugador' || p.tipo === 'externo_a_carpeta'
+          ? p.nombre_externo ?? 'Externo'
+          : p.prestador?.nombre ?? '';
+
+      const receptor =
+        p.tipo === 'externo_a_carpeta'
+          ? 'CARPETA'
+          : p.tipo === 'a_externo' || p.tipo === 'carpeta_a_externo'
+          ? p.nombre_externo ?? 'Externo'
+          : p.receptor?.nombre ?? '';
+
+      return [
+        new Date(p.fecha_creacion).toLocaleString(),
+        p.tipo,
+        p.card_nombre ?? p.base?.nombre ?? '',
+        p.rareza ?? '',
+        String(p.cantidad),
+        prestador,
+        receptor,
+        p.estado,
+        p.notas ?? '',
+      ];
+    });
 
     descargarArchivoCSV(`prestamos-activos-${fechaHoy}.csv`, encabezados, filas);
-    mostrarAviso('ok', `Exportados ${prestamos.length} préstamos.`);
+    mostrarAviso('ok', `Exportados ${origen.length} préstamos.`);
   };
 
   const handleLimpiarFotosViejas = async () => {
@@ -321,19 +519,6 @@ export default function AdminAuditoriaPage() {
     }
   };
 
-  const porVerificar = useMemo(
-    () => prestamos.filter((p) => p.estado === 'activo_sin_auditar'),
-    [prestamos]
-  );
-  const devoluciones = useMemo(
-    () => prestamos.filter((p) => p.estado === 'devolucion_pendiente'),
-    [prestamos]
-  );
-  const activos = useMemo(
-    () => prestamos.filter((p) => p.estado === 'activo_auditado'),
-    [prestamos]
-  );
-
   const agruparPorLote = (lista: Prestamo[]) => {
     const grupos: { key: string; loteId: string | null; items: Prestamo[] }[] = [];
     const mapaLotes = new Map<string, Prestamo[]>();
@@ -355,24 +540,20 @@ export default function AdminAuditoriaPage() {
     return grupos;
   };
 
-  const descripcionPartes = (p: Prestamo) => {
-    if (p.tipo === 'carpeta_a_jugador') return `Carpeta → ${p.receptor?.nombre ?? 'Jugador'}`;
-    if (p.tipo === 'entre_jugadores')
-      return `${p.prestador?.nombre ?? 'Jugador'} → ${p.receptor?.nombre ?? 'Jugador'}`;
-    if (p.tipo === 'a_externo')
-      return `${p.prestador?.nombre ?? 'Jugador'} → ${p.nombre_externo} (Externo)`;
-    return `${p.nombre_externo} (Externo) → ${p.receptor?.nombre ?? 'Jugador'}`;
-  };
-
   if (loading || !esAdmin) {
     return <div className="p-6 text-center text-sm text-zinc-400">Verificando permisos...</div>;
   }
 
   const listaActual =
-    tab === 'por_verificar' ? porVerificar : tab === 'devoluciones' ? devoluciones : activos;
+    tab === 'por_verificar'
+      ? porVerificar
+      : tab === 'devoluciones'
+      ? devoluciones
+      : activosFiltrados;
   const gruposActuales = agruparPorLote(listaActual);
-  const hayFiltrosActivos =
-    Boolean(filtroCarta || filtroPersona || filtroAdmin || filtroFechaDesde || filtroFechaHasta);
+  const hayFiltrosLog = Boolean(
+    filtroCarta || filtroPersona || filtroAdmin || filtroFechaDesde || filtroFechaHasta
+  );
 
   return (
     <main className="max-w-4xl mx-auto p-4 space-y-4 pb-20">
@@ -381,7 +562,7 @@ export default function AdminAuditoriaPage() {
           <h1 className="text-lg font-bold">Panel de Auditoría</h1>
           <p className="text-xs text-zinc-400">Verifica salidas y confirma devoluciones físicas</p>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <Link
             href="/admin/registrar-prestamo"
             className="text-xs bg-amber-600 hover:bg-amber-500 text-white font-medium px-3 py-1.5 rounded-lg"
@@ -391,7 +572,7 @@ export default function AdminAuditoriaPage() {
           <button
             type="button"
             onClick={exportarCSV}
-            className="text-xs bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 px-3 py-1.5 rounded-lg"
+            className="text-xs bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 px-3 py-1.5 rounded-lg cursor-pointer"
           >
             {tab === 'logs' ? 'Exportar Logs CSV' : 'Exportar CSV'}
           </button>
@@ -399,7 +580,7 @@ export default function AdminAuditoriaPage() {
             type="button"
             disabled={limpiandoFotos}
             onClick={handleLimpiarFotosViejas}
-            className="text-xs bg-zinc-800 hover:bg-red-950/70 hover:border-red-800 hover:text-red-300 border border-zinc-700 disabled:opacity-50 px-3 py-1.5 rounded-lg transition"
+            className="text-xs bg-zinc-800 hover:bg-red-950/70 hover:border-red-800 hover:text-red-300 border border-zinc-700 disabled:opacity-50 px-3 py-1.5 rounded-lg transition cursor-pointer"
           >
             {limpiandoFotos ? 'Limpiando...' : 'Limpiar fotos (+30d)'}
           </button>
@@ -409,32 +590,38 @@ export default function AdminAuditoriaPage() {
       {/* Pestañas */}
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 bg-zinc-900 p-1 rounded-xl border border-zinc-800">
         <button
-          onClick={() => setTab('por_verificar')}
-          className={`py-2 px-2 text-xs font-semibold rounded-lg transition ${
-            tab === 'por_verificar' ? 'bg-amber-600 text-white' : 'text-zinc-400 hover:text-zinc-200'
+          type="button"
+          onClick={() => cambiarTab('por_verificar')}
+          className={`py-2 px-2 text-xs font-semibold rounded-lg transition cursor-pointer ${
+            tab === 'por_verificar'
+              ? 'bg-amber-600 text-white'
+              : 'text-zinc-400 hover:text-zinc-200'
           }`}
         >
           Por verificar ({porVerificar.length})
         </button>
         <button
-          onClick={() => setTab('devoluciones')}
-          className={`py-2 px-2 text-xs font-semibold rounded-lg transition ${
+          type="button"
+          onClick={() => cambiarTab('devoluciones')}
+          className={`py-2 px-2 text-xs font-semibold rounded-lg transition cursor-pointer ${
             tab === 'devoluciones' ? 'bg-sky-600 text-white' : 'text-zinc-400 hover:text-zinc-200'
           }`}
         >
           Devoluciones ({devoluciones.length})
         </button>
         <button
-          onClick={() => setTab('activos')}
-          className={`py-2 px-2 text-xs font-semibold rounded-lg transition ${
+          type="button"
+          onClick={() => cambiarTab('activos')}
+          className={`py-2 px-2 text-xs font-semibold rounded-lg transition cursor-pointer ${
             tab === 'activos' ? 'bg-indigo-600 text-white' : 'text-zinc-400 hover:text-zinc-200'
           }`}
         >
           Activos ({activos.length})
         </button>
         <button
-          onClick={() => setTab('logs')}
-          className={`py-2 px-2 text-xs font-semibold rounded-lg transition ${
+          type="button"
+          onClick={() => cambiarTab('logs')}
+          className={`py-2 px-2 text-xs font-semibold rounded-lg transition cursor-pointer ${
             tab === 'logs' ? 'bg-zinc-700 text-white' : 'text-zinc-400 hover:text-zinc-200'
           }`}
         >
@@ -442,15 +629,102 @@ export default function AdminAuditoriaPage() {
         </button>
       </div>
 
-      {aviso && (
-        <div
-          className={`text-xs p-3 rounded-lg border ${
-            aviso.tipo === 'ok'
-              ? 'bg-emerald-950/60 border-emerald-800 text-emerald-300'
-              : 'bg-red-950/60 border-red-800 text-red-300'
-          }`}
-        >
-          {aviso.texto}
+      <AvisoBanner aviso={aviso} onClose={() => setAviso(null)} />
+
+      {/* FILTROS PARA LA PESTAÑA ACTIVOS (MISMO ESTILO QUE HISTORIAL LOGS) */}
+      {tab === 'activos' && (
+        <div className="bg-zinc-900 border border-zinc-800 rounded-xl p-3.5 space-y-3">
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+            <div>
+              <label className="block text-[11px] text-zinc-400 mb-1">
+                Carta, Base o Externo
+              </label>
+              <input
+                type="text"
+                value={filtroActivoCarta}
+                onChange={(e) => setFiltroActivoCarta(e.target.value)}
+                placeholder="Ej: Ash Blossom, Fiendsmith..."
+                className="w-full rounded-lg bg-zinc-800 border border-zinc-700 px-2.5 py-1.5 text-xs focus:outline-none focus:border-indigo-500"
+              />
+            </div>
+
+            <div>
+              <label className="block text-[11px] text-zinc-400 mb-1">
+                Quién tiene el préstamo (Recibió)
+              </label>
+              <select
+                value={filtroActivoReceptor}
+                onChange={(e) => setFiltroActivoReceptor(e.target.value)}
+                className="w-full rounded-lg bg-zinc-800 border border-zinc-700 px-2.5 py-1.5 text-xs focus:outline-none focus:border-indigo-500"
+              >
+                <option value="">Todos</option>
+                <option value="__CARPETA__">Carpeta del equipo</option>
+                <option value="__EXTERNOS__">Jugadores externos</option>
+                {perfiles.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.nombre}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div>
+              <label className="block text-[11px] text-zinc-400 mb-1">
+                Quién lo prestó (Prestador)
+              </label>
+              <select
+                value={filtroActivoPrestador}
+                onChange={(e) => setFiltroActivoPrestador(e.target.value)}
+                className="w-full rounded-lg bg-zinc-800 border border-zinc-700 px-2.5 py-1.5 text-xs focus:outline-none focus:border-indigo-500"
+              >
+                <option value="">Todos</option>
+                <option value="__CARPETA__">Carpeta del equipo</option>
+                <option value="__EXTERNOS__">Jugadores externos</option>
+                {perfiles.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.nombre}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5 items-end">
+            <div>
+              <label className="block text-[11px] text-zinc-400 mb-1">Desde fecha</label>
+              <input
+                type="date"
+                value={filtroActivoFechaDesde}
+                onChange={(e) => setFiltroActivoFechaDesde(e.target.value)}
+                className="w-full rounded-lg bg-zinc-800 border border-zinc-700 px-2.5 py-1.5 text-xs focus:outline-none focus:border-indigo-500"
+              />
+            </div>
+
+            <div>
+              <label className="block text-[11px] text-zinc-400 mb-1">Hasta fecha</label>
+              <input
+                type="date"
+                value={filtroActivoFechaHasta}
+                onChange={(e) => setFiltroActivoFechaHasta(e.target.value)}
+                className="w-full rounded-lg bg-zinc-800 border border-zinc-700 px-2.5 py-1.5 text-xs focus:outline-none focus:border-indigo-500"
+              />
+            </div>
+
+            <div className="col-span-2 sm:col-span-1 flex items-center justify-between sm:justify-end gap-2">
+              <span className="text-[11px] text-zinc-400">
+                Mostrando {activosFiltrados.length} de {activos.length}
+              </span>
+              {hayFiltrosActivosTab && (
+                <button
+                  type="button"
+                  onClick={limpiarFiltrosActivos}
+                  className="text-xs bg-zinc-800 hover:bg-zinc-700 text-zinc-200 px-2.5 py-1.5 rounded-lg cursor-pointer"
+                >
+                  Limpiar
+                </button>
+              )}
+            </div>
+          </div>
         </div>
       )}
 
@@ -525,11 +799,11 @@ export default function AdminAuditoriaPage() {
                 <span className="text-[11px] text-zinc-400">
                   Mostrando {logsFiltrados.length} de {logs.length}
                 </span>
-                {hayFiltrosActivos && (
+                {hayFiltrosLog && (
                   <button
                     type="button"
                     onClick={limpiarFiltrosLog}
-                    className="text-xs bg-zinc-800 hover:bg-zinc-700 text-zinc-200 px-2.5 py-1.5 rounded-lg"
+                    className="text-xs bg-zinc-800 hover:bg-zinc-700 text-zinc-200 px-2.5 py-1.5 rounded-lg cursor-pointer"
                   >
                     Limpiar
                   </button>
@@ -561,7 +835,7 @@ export default function AdminAuditoriaPage() {
                           {log.prestamo.card_nombre ?? log.prestamo.base?.nombre ?? 'Base'}
                         </p>
                         <p className="text-[11px] text-zinc-400 truncate">
-                          Jugador: {obtenerPersonaLog(log)}
+                          Partes: {obtenerPersonaLog(log)}
                         </p>
                       </>
                     )}
@@ -577,7 +851,9 @@ export default function AdminAuditoriaPage() {
         </div>
       ) : gruposActuales.length === 0 ? (
         <p className="text-xs text-zinc-500 text-center py-10 bg-zinc-900 rounded-xl border border-zinc-800">
-          No hay movimientos pendientes en esta cola.
+          {tab === 'activos' && hayFiltrosActivosTab
+            ? 'No hay préstamos activos que coincidan con los filtros aplicados.'
+            : 'No hay movimientos pendientes en esta cola.'}
         </p>
       ) : (
         <div className="space-y-3">
@@ -585,6 +861,8 @@ export default function AdminAuditoriaPage() {
             const esLote = grupo.items.length > 1;
             const primero = grupo.items[0];
             const ocupado = procesando === grupo.key;
+            const esDeCarpeta = esPrestamoDeCarpeta(primero.tipo);
+            const badgeTipo = ETIQUETA_TIPO[primero.tipo];
 
             return (
               <div
@@ -593,15 +871,22 @@ export default function AdminAuditoriaPage() {
               >
                 {/* Cabecera del grupo / lote */}
                 <div className="flex flex-wrap items-center justify-between gap-2 border-b border-zinc-800 pb-2">
-                  <div>
-                    <p className="text-xs font-bold text-zinc-200">
-                      {descripcionPartes(primero)}
+                  <div className="space-y-1">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span
+                        className={`text-[10px] font-semibold px-1.5 py-0.5 rounded border ${badgeTipo.clase}`}
+                      >
+                        {badgeTipo.texto}
+                      </span>
+                      <p className="text-xs font-bold text-zinc-200">
+                        {descripcionPartes(primero)}
+                      </p>
                       {esLote && (
-                        <span className="ml-2 text-[10px] bg-indigo-950 text-indigo-300 border border-indigo-800 px-1.5 py-0.5 rounded">
+                        <span className="text-[10px] bg-indigo-950 text-indigo-300 border border-indigo-800 px-1.5 py-0.5 rounded">
                           Lote ({grupo.items.length} cartas)
                         </span>
                       )}
-                    </p>
+                    </div>
                     <p className="text-[11px] text-zinc-500">
                       {new Date(primero.fecha_creacion).toLocaleString()}
                       {primero.base?.nombre ? ` · Base: ${primero.base.nombre}` : ''}
@@ -621,41 +906,97 @@ export default function AdminAuditoriaPage() {
                 </div>
 
                 {/* Detalle de cartas */}
-                <div className="space-y-2">
-                  {grupo.items.map((item) => (
-                    <div key={item.id} className="flex items-center justify-between gap-3">
-                      <div className="flex items-center gap-2.5 min-w-0">
-                        {item.card_imagen_url && (
-                          <img
-                            src={item.card_imagen_url}
-                            alt={item.card_nombre ?? 'Carta'}
-                            className="w-8 h-12 object-cover rounded shrink-0"
-                          />
-                        )}
-                        <div className="min-w-0">
-                          <p className="text-sm font-medium truncate">
-                            {item.cantidad}x {item.card_nombre ?? item.base?.nombre ?? 'Base'}
-                          </p>
-                          <p className="text-xs text-zinc-400 truncate">
-                            {item.rareza}
-                            {item.notas ? ` · ${item.notas}` : ''}
-                          </p>
-                        </div>
-                      </div>
+                <div className="space-y-2.5">
+                  {grupo.items.map((item) => {
+                    const detalle = Array.isArray(item.detalle_cartas) ? item.detalle_cartas : [];
+                    const totalCopiasDetalle = detalle.reduce((acc, c) => acc + c.cantidad, 0);
 
-                      {esLote && tab === 'devoluciones' && (
-                        <button
-                          disabled={procesando === item.id}
-                          onClick={() =>
-                            procesarPrestamos([item], 'devuelto', 'confirmo_devolucion')
-                          }
-                          className="text-[11px] bg-emerald-700 hover:bg-emerald-600 text-white px-2.5 py-1 rounded shrink-0"
-                        >
-                          Confirmar esta
-                        </button>
-                      )}
-                    </div>
-                  ))}
+                    return (
+                      <div key={item.id} className="space-y-1.5">
+                        <div className="flex items-center justify-between gap-3">
+                          <div className="flex items-center gap-2.5 min-w-0">
+                            {item.card_imagen_url && (
+                              <img
+                                src={item.card_imagen_url}
+                                alt={item.card_nombre ?? 'Carta'}
+                                loading="lazy"
+                                className="w-8 h-12 object-cover rounded shrink-0"
+                              />
+                            )}
+                            <div className="min-w-0">
+                              <p className="text-sm font-medium truncate">
+                                {item.cantidad}x {item.card_nombre ?? item.base?.nombre ?? 'Base'}
+                              </p>
+                              <p className="text-xs text-zinc-400 truncate">
+                                {item.rareza}
+                                {item.notas ? ` · ${item.notas}` : ''}
+                              </p>
+                            </div>
+                          </div>
+
+                          {esLote && tab === 'devoluciones' && (
+                            <button
+                              type="button"
+                              disabled={procesando === item.id}
+                              onClick={() =>
+                                procesarPrestamos([item], 'devuelto', 'confirmo_devolucion')
+                              }
+                              className="text-[11px] bg-emerald-700 hover:bg-emerald-600 text-white px-2.5 py-1 rounded shrink-0 cursor-pointer"
+                            >
+                              Confirmar esta
+                            </button>
+                          )}
+                        </div>
+
+                        {detalle.length > 0 && (
+                          <div className="pl-1">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setExpandidos((prev) => ({
+                                  ...prev,
+                                  [item.id]: !prev[item.id],
+                                }))
+                              }
+                              className="text-xs text-indigo-400 hover:text-indigo-300 font-medium cursor-pointer"
+                            >
+                              {expandidos[item.id]
+                                ? `Ocultar cartas incluidas (${totalCopiasDetalle})`
+                                : `Ver cartas incluidas (${totalCopiasDetalle})`}
+                            </button>
+
+                            {expandidos[item.id] && (
+                              <div className="mt-1.5 max-h-60 overflow-y-auto grid grid-cols-1 sm:grid-cols-2 gap-1.5 bg-zinc-950/60 border border-zinc-800 rounded-lg p-2">
+                                {detalle.map((c, idx) => (
+                                  <div
+                                    key={`${item.id}-${c.card_id}-${idx}`}
+                                    className="flex items-center gap-2 text-xs bg-zinc-900/60 rounded p-1.5 border border-zinc-800/70"
+                                  >
+                                    {c.card_imagen_url && (
+                                      <img
+                                        src={c.card_imagen_url}
+                                        alt={c.card_nombre}
+                                        loading="lazy"
+                                        className="w-6 h-9 object-cover rounded shrink-0"
+                                      />
+                                    )}
+                                    <div className="min-w-0">
+                                      <p className="text-zinc-200 font-medium truncate">
+                                        {c.cantidad}x {c.card_nombre}
+                                      </p>
+                                      <p className="text-[10px] text-zinc-400 truncate">
+                                        {c.rareza}
+                                      </p>
+                                    </div>
+                                  </div>
+                                ))}
+                              </div>
+                            )}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
                 </div>
 
                 {/* Botones de acción principal */}
@@ -663,27 +1004,31 @@ export default function AdminAuditoriaPage() {
                   {tab === 'por_verificar' && (
                     <>
                       <button
+                        type="button"
                         disabled={ocupado}
                         onClick={() =>
                           procesarPrestamos(grupo.items, 'activo_auditado', 'aprobo_salida')
                         }
-                        className="flex-1 sm:flex-none bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white text-xs font-medium px-3.5 py-2 rounded-lg"
+                        className="flex-1 sm:flex-none bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white text-xs font-medium px-3.5 py-2 rounded-lg cursor-pointer"
                       >
                         {esLote ? 'Aprobar lote completo' : 'Aprobar salida'}
                       </button>
                       <button
+                        type="button"
                         disabled={ocupado}
                         onClick={() =>
                           procesarPrestamos(
                             grupo.items,
                             'rechazado',
                             'rechazo_prestamo',
-                            'Rechazado en auditoría (stock restaurado)'
+                            esDeCarpeta
+                              ? 'Rechazado en auditoría (stock restaurado)'
+                              : 'Rechazado en auditoría'
                           )
                         }
-                        className="bg-red-900/70 hover:bg-red-800 disabled:opacity-50 text-red-200 text-xs font-medium px-3.5 py-2 rounded-lg"
+                        className="bg-red-900/70 hover:bg-red-800 disabled:opacity-50 text-red-200 text-xs font-medium px-3.5 py-2 rounded-lg cursor-pointer"
                       >
-                        Rechazar (devolver stock)
+                        {esDeCarpeta ? 'Rechazar (devolver stock)' : 'Rechazar préstamo'}
                       </button>
                     </>
                   )}
@@ -691,25 +1036,29 @@ export default function AdminAuditoriaPage() {
                   {tab === 'devoluciones' && (
                     <>
                       <button
+                        type="button"
                         disabled={ocupado}
                         onClick={() =>
                           procesarPrestamos(grupo.items, 'devuelto', 'confirmo_devolucion')
                         }
-                        className="flex-1 sm:flex-none bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white text-xs font-medium px-3.5 py-2 rounded-lg"
+                        className="flex-1 sm:flex-none bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white text-xs font-medium px-3.5 py-2 rounded-lg cursor-pointer"
                       >
-                        {esLote ? 'Confirmar todo en carpeta' : 'Confirmar en carpeta'}
+                        {textoBotonConfirmarDevolucion(primero, esLote)}
                       </button>
                       <button
+                        type="button"
                         disabled={ocupado}
                         onClick={() =>
                           procesarPrestamos(
                             grupo.items,
                             'activo_auditado',
                             'rechazo_devolucion',
-                            'Carta no encontrada en carpeta o rareza incorrecta'
+                            esDeCarpeta
+                              ? 'Carta no encontrada en carpeta o rareza incorrecta'
+                              : 'Devolución no confirmada por las partes'
                           )
                         }
-                        className="bg-amber-900/70 hover:bg-amber-800 disabled:opacity-50 text-amber-200 text-xs font-medium px-3.5 py-2 rounded-lg"
+                        className="bg-amber-900/70 hover:bg-amber-800 disabled:opacity-50 text-amber-200 text-xs font-medium px-3.5 py-2 rounded-lg cursor-pointer"
                       >
                         No recibida (volver a activo)
                       </button>
@@ -718,6 +1067,7 @@ export default function AdminAuditoriaPage() {
 
                   {tab === 'activos' && (
                     <button
+                      type="button"
                       disabled={ocupado}
                       onClick={() =>
                         procesarPrestamos(
@@ -727,9 +1077,9 @@ export default function AdminAuditoriaPage() {
                           'Cerrado directamente por admin'
                         )
                       }
-                      className="bg-zinc-800 hover:bg-zinc-700 disabled:opacity-50 text-zinc-200 text-xs font-medium px-3.5 py-2 rounded-lg"
+                      className="bg-zinc-800 hover:bg-zinc-700 disabled:opacity-50 text-zinc-200 text-xs font-medium px-3.5 py-2 rounded-lg cursor-pointer"
                     >
-                      Forzar devolución y restaurar stock
+                      {esDeCarpeta ? 'Forzar devolución y restaurar stock' : 'Marcar como devuelto'}
                     </button>
                   )}
                 </div>
