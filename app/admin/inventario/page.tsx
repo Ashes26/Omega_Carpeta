@@ -7,6 +7,7 @@ import { useAuth } from '@/context/AuthContext';
 import { Base, InventarioItem, Perfil, TipoPropiedad, YgoCard } from '@/types/database';
 import { CargaRapidaInventario } from '@/components/CargaRapidaInventario';
 import { RarezaSelector } from '@/components/RarezaSelector';
+import { AvisoBanner, AvisoData } from '@/components/AvisoBanner';
 import {
   esIlegalEnGenesys,
   evaluarEstadoCarpeta,
@@ -25,7 +26,7 @@ export default function AdminInventarioPage() {
   const [inventario, setInventario] = useState<InventarioItem[]>([]);
   const [filtro, setFiltro] = useState('');
   const [filtroBases, setFiltroBases] = useState('');
-  const [mensaje, setMensaje] = useState<{ tipo: 'ok' | 'err'; texto: string } | null>(null);
+  const [mensaje, setMensaje] = useState<AvisoData | null>(null);
 
   // Estado formulario: Nueva Base
   const [mostrarFormBase, setMostrarFormBase] = useState(false);
@@ -110,7 +111,6 @@ export default function AdminInventarioPage() {
 
   const mostrarAviso = (tipo: 'ok' | 'err', texto: string) => {
     setMensaje({ tipo, texto });
-    setTimeout(() => setMensaje(null), 4500);
   };
 
   const resetearFormNuevaBase = () => {
@@ -237,7 +237,6 @@ export default function AdminInventarioPage() {
 
     if (error) {
       if (error.code === '23503') {
-        // Tiene historial de préstamos: la archivamos sacándola de la carpeta
         const { error: errArchivar } = await supabase
           .from('bases')
           .update({ en_carpeta: false })
@@ -588,7 +587,10 @@ export default function AdminInventarioPage() {
           <button
             type="button"
             onClick={() => {
-              if (tab !== 'bases') setTab('bases');
+              if (tab !== 'bases') {
+                setTab('bases');
+                setMensaje(null);
+              }
               setMostrarFormBase((prev) => !prev);
             }}
             className="text-xs bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 px-3 py-2 rounded-lg transition cursor-pointer"
@@ -602,7 +604,10 @@ export default function AdminInventarioPage() {
       <div className="grid grid-cols-2 gap-1.5 bg-zinc-900 p-1 rounded-xl border border-zinc-800">
         <button
           type="button"
-          onClick={() => setTab('cartas')}
+          onClick={() => {
+            setTab('cartas');
+            setMensaje(null);
+          }}
           className={`flex items-center justify-center gap-2 py-2.5 px-3 rounded-lg text-xs sm:text-sm font-medium transition cursor-pointer ${
             tab === 'cartas'
               ? 'bg-indigo-600 text-white shadow'
@@ -623,7 +628,10 @@ export default function AdminInventarioPage() {
 
         <button
           type="button"
-          onClick={() => setTab('bases')}
+          onClick={() => {
+            setTab('bases');
+            setMensaje(null);
+          }}
           className={`flex items-center justify-center gap-2 py-2.5 px-3 rounded-lg text-xs sm:text-sm font-medium transition cursor-pointer ${
             tab === 'bases'
               ? 'bg-amber-600 text-white shadow'
@@ -643,17 +651,7 @@ export default function AdminInventarioPage() {
         </button>
       </div>
 
-      {mensaje && (
-        <div
-          className={`text-xs p-3 rounded-lg border ${
-            mensaje.tipo === 'ok'
-              ? 'bg-emerald-950/60 border-emerald-800 text-emerald-300'
-              : 'bg-red-950/60 border-red-800 text-red-300'
-          }`}
-        >
-          {mensaje.texto}
-        </div>
-      )}
+      <AvisoBanner aviso={mensaje} onClose={() => setMensaje(null)} />
 
       {/* ==================== PESTAÑA 1: CARTAS ==================== */}
       {tab === 'cartas' && (

@@ -8,6 +8,7 @@ import { Base, InventarioItem } from '@/types/database';
 import { subirEvidencia } from '@/lib/uploadEvidencia';
 import { FiltrosCatalogoModal } from '@/components/FiltrosCatalogoModal';
 import { CantidadInput } from '@/components/CantidadInput';
+import { AvisoBanner, AvisoData } from '@/components/AvisoBanner';
 import {
   contarFiltrosActivos,
   FILTROS_INICIALES,
@@ -24,7 +25,7 @@ export default function CatalogoPage() {
   const [bases, setBases] = useState<Base[]>([]);
   const [busqueda, setBusqueda] = useState('');
   const [soloDisponibles, setSoloDisponibles] = useState(true);
-  const [aviso, setAviso] = useState<{ tipo: 'ok' | 'err'; texto: string } | null>(null);
+  const [aviso, setAviso] = useState<AvisoData | null>(null);
 
   // Carrito de cartas sueltas: { [inventario_id]: cantidad }
   const [carrito, setCarrito] = useState<Record<string, number>>({});
@@ -65,7 +66,6 @@ export default function CatalogoPage() {
 
   const mostrarAviso = (tipo: 'ok' | 'err', texto: string) => {
     setAviso({ tipo, texto });
-    setTimeout(() => setAviso(null), 4500);
   };
 
   const etiquetaOrigen = (item: InventarioItem) =>
@@ -278,7 +278,10 @@ export default function CatalogoPage() {
       <div className="flex gap-2 bg-zinc-900 p-1 rounded-xl border border-zinc-800">
         <button
           type="button"
-          onClick={() => setTab('cartas')}
+          onClick={() => {
+            setTab('cartas');
+            setAviso(null);
+          }}
           className={`flex-1 py-2 text-xs font-semibold rounded-lg transition cursor-pointer ${
             tab === 'cartas' ? 'bg-indigo-600 text-white' : 'text-zinc-400 hover:text-zinc-200'
           }`}
@@ -287,7 +290,10 @@ export default function CatalogoPage() {
         </button>
         <button
           type="button"
-          onClick={() => setTab('bases')}
+          onClick={() => {
+            setTab('bases');
+            setAviso(null);
+          }}
           className={`flex-1 py-2 text-xs font-semibold rounded-lg transition cursor-pointer ${
             tab === 'bases' ? 'bg-indigo-600 text-white' : 'text-zinc-400 hover:text-zinc-200'
           }`}
@@ -296,17 +302,7 @@ export default function CatalogoPage() {
         </button>
       </div>
 
-      {aviso && (
-        <div
-          className={`text-xs p-3 rounded-lg border ${
-            aviso.tipo === 'ok'
-              ? 'bg-emerald-950/60 border-emerald-800 text-emerald-300'
-              : 'bg-red-950/60 border-red-800 text-red-300'
-          }`}
-        >
-          {aviso.texto}
-        </div>
-      )}
+      <AvisoBanner aviso={aviso} onClose={() => setAviso(null)} />
 
       {/* VISTA: CARTAS */}
       {tab === 'cartas' && (

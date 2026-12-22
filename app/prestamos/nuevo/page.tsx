@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { supabase } from '@/lib/supabase';
 import { useAuth } from '@/context/AuthContext';
@@ -13,6 +13,7 @@ import {
 import { YgoCardSearch } from '@/components/YgoCardSearch';
 import { RarezaSelector } from '@/components/RarezaSelector';
 import { CantidadInput } from '@/components/CantidadInput';
+import { AvisoBanner } from '@/components/AvisoBanner';
 import { subirEvidencia } from '@/lib/uploadEvidencia';
 
 interface CartaLista extends DetalleCartaPrestamo {
@@ -54,6 +55,11 @@ export default function NuevoPrestamoExternoPage() {
 
   const esEntreCompaneros =
     modo === 'presto_a_companero' || modo === 'companero_me_presta';
+
+  const avisoError = useMemo(
+    () => (error ? { tipo: 'err' as const, texto: error } : null),
+    [error]
+  );
 
   const resetearFormulario = useCallback(
     (modoInicial: ModoMovimiento = 'presto_a_companero') => {
@@ -543,11 +549,7 @@ export default function NuevoPrestamoExternoPage() {
           />
         </div>
 
-        {error && (
-          <p className="text-xs text-red-400 bg-red-950/50 border border-red-900 rounded-lg p-2.5">
-            {error}
-          </p>
-        )}
+        <AvisoBanner aviso={avisoError} onClose={() => setError(null)} />
 
         <button
           type="submit"

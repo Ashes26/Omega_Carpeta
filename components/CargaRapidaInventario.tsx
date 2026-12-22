@@ -6,6 +6,7 @@ import { Base, InventarioItem, Perfil, YgoCard } from '@/types/database';
 import { YgoCardSearch } from '@/components/YgoCardSearch';
 import { RarezaSelector } from '@/components/RarezaSelector';
 import { CantidadInput } from '@/components/CantidadInput';
+import { AvisoBanner, AvisoData } from '@/components/AvisoBanner';
 import {
   CardMetadata,
   consultarPuntosGenesys,
@@ -51,7 +52,7 @@ export function CargaRapidaInventario({ bases, perfiles, onGuardado }: Props) {
 
   const [cola, setCola] = useState<ItemCola[]>([]);
   const [guardando, setGuardando] = useState(false);
-  const [aviso, setAviso] = useState<{ tipo: 'ok' | 'err'; texto: string } | null>(null);
+  const [aviso, setAviso] = useState<AvisoData | null>(null);
   const [resetKey, setResetKey] = useState(0);
 
   const limpiarCartaActual = () => {
@@ -214,17 +215,7 @@ export function CargaRapidaInventario({ bases, perfiles, onGuardado }: Props) {
         </span>
       </div>
 
-      {aviso && (
-        <div
-          className={`text-xs p-2.5 rounded-lg border ${
-            aviso.tipo === 'ok'
-              ? 'bg-emerald-950/60 border-emerald-800 text-emerald-300'
-              : 'bg-red-950/60 border-red-800 text-red-300'
-          }`}
-        >
-          {aviso.texto}
-        </div>
-      )}
+      <AvisoBanner aviso={aviso} onClose={() => setAviso(null)} />
 
       {/* Buscador */}
       <div>
